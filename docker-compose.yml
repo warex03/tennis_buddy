@@ -7,6 +7,10 @@ services:
       HOST_GID: ${GID:-1000}
     volumes:
       - type: bind
+        source: ./short-balls/tennis_reels.py
+        target: /usr/local/bin/tennis_reels.py
+        read_only: true
+      - type: bind
         source: ./short-balls/inputs
         target: /work/inputs
         bind:

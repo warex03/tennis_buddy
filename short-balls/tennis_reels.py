@@ -28,6 +28,7 @@ assembled with a stream copy, so the footage is encoded exactly once.
 import argparse
 import csv
 import json
+import logging
 import math
 import multiprocessing
 import os
@@ -44,9 +45,18 @@ import numpy as np
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".m4v", ".webm"}
 
+log = logging.getLogger("reels")
 
-def log(msg):
-    print(f"[reels] {msg}", flush=True)
+
+def configure_logging(level=logging.INFO):
+    """Stdout logger; same `[reels]` prefix as the old print helper."""
+    if log.handlers:
+        return
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("[%(name)s] %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(level)
+    log.propagate = False
 
 
 def expand_inputs(paths):
@@ -105,21 +115,38 @@ def has_audio(path):
 # 1. audio -> ball-strike onsets
 # --------------------------------------------------------------------------------------
 
+def _usable_file(path):
+    """True if path exists as a non-empty file (a prior extract we can reuse)."""
+    return bool(path) and os.path.isfile(path) and os.path.getsize(path) > 0
+
+
 def extract_analysis(src, wav_path=None, raw_path=None, sr=22050, w=480, h=270):
     """One ffmpeg pass: optional mono WAV and/or raw grayscale keyframes.
 
     When both are requested but the source has no audio, keyframes are still
     written (WAV is skipped) so framing analysis is not blocked.
+
+    Existing non-empty outputs are reused so a re-run does not decode again.
     """
-    do_wav = wav_path is not None
-    do_raw = raw_path is not None
-    if not do_wav and not do_raw:
+    want_wav = wav_path is not None
+    want_raw = raw_path is not None
+    if not want_wav and not want_raw:
         raise ValueError("extract_analysis needs wav_path and/or raw_path")
+
+    do_wav = want_wav and not _usable_file(wav_path)
+    do_raw = want_raw and not _usable_file(raw_path)
+    if want_wav and not do_wav:
+        log.info(f"skipping audio extract (already exists: {wav_path})")
+    if want_raw and not do_raw:
+        log.info(f"skipping keyframes extract (already exists: {raw_path})")
+    if not do_wav and not do_raw:
+        return
+
     if do_wav and do_raw and not has_audio(src):
         do_wav = False
 
     what = " + ".join(x for x, on in (("audio", do_wav), ("keyframes", do_raw)) if on)
-    log(f"extracting {what} (one pass)")
+    log.info(f"extracting {what} (one pass)")
 
     cmd = ["ffmpeg", "-nostdin", "-v", "error"]
     if do_raw:
@@ -368,24 +395,124 @@ def segments_for_target(onsets, duration, invalid, target, **kw):
     return best
 
 
+def format_timestamp(t):
+    """Format seconds as mm:ss (minutes may exceed 60)."""
+    total = max(0, int(round(t)))
+    m, s = divmod(total, 60)
+    return f"{m:02d}:{s:02d}"
+
+
 def write_cutlist(path, src, segs):
-    """CSV sidecar of kept rallies: source, start, end, duration (seconds)."""
+    """CSV sidecar of kept rallies: source, start, end (mm:ss), duration (seconds)."""
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["source", "start", "end", "duration"])
         for s, e in segs:
-            w.writerow([src, f"{s:.3f}", f"{e:.3f}", f"{e - s:.3f}"])
+            w.writerow([src, format_timestamp(s), format_timestamp(e), f"{e - s:.3f}"])
 
 
 # --------------------------------------------------------------------------------------
 # 4. rendering
 # --------------------------------------------------------------------------------------
 
-def render_worker_count(jobs_arg, n_segments):
-    """How many parallel ffmpeg encodes to run."""
+def _usable_cpus():
+    """CPUs this process may use (affinity / cgroup), not the host's advertised count."""
+    try:
+        return len(os.sched_getaffinity(0)) or 1
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _cgroup_bytes(kind):
+    """Read a cgroup v1/v2 memory field in bytes, or None if unset/missing."""
+    v1 = {"max": "limit_in_bytes", "current": "usage_in_bytes"}[kind]
+    paths = (
+        f"/sys/fs/cgroup/memory.{kind}",          # v2
+        f"/sys/fs/cgroup/memory/memory.{v1}",     # v1
+    )
+    for path in paths:
+        try:
+            raw = open(path).read().strip()
+        except OSError:
+            continue
+        if raw in ("max", ""):
+            continue
+        try:
+            n = int(raw)
+        except ValueError:
+            continue
+        if 0 < n < (1 << 62):          # v1 "no limit" is ~2^63
+            return n
+    return None
+
+
+def _mem_available():
+    """Bytes this process can still allocate without swapping/OOM, or None."""
+    avail = None
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    avail = int(line.split()[1]) * 1024
+                    break
+    except OSError:
+        pass
+    limit = _cgroup_bytes("max")
+    usage = _cgroup_bytes("current")
+    if limit is not None:
+        headroom = max(0, limit - (usage or 0))
+        avail = headroom if avail is None else min(avail, headroom)
+    return avail
+
+
+def _estimate_encode_bytes(src_w, src_h, out_w, out_h, codec=""):
+    """Conservative RSS for one ffmpeg: decode + filter graph + libx264."""
+    yuv = 1.5                                   # bytes/pixel, 4:2:0
+    src = src_w * src_h * yuv
+    out = out_w * out_h * yuv
+    decode = src * 24                           # DPB + decoder thread buffers
+    if (codec or "").lower() in {"hevc", "h265", "av1", "vp9"}:
+        decode *= 1.8
+    filters = (src + out) * 6                   # split / scale / overlay copies
+    encode = out * 40                           # x264 refs + lookahead
+    overhead = 256 * 1024 * 1024                # ffmpeg process, tables, peak slack
+    return int(decode + filters + encode + overhead)
+
+
+def _giB(n):
+    return n / (1 << 30)
+
+
+def render_parallelism(jobs_arg, n_segments, src_w, src_h, out_w, out_h, codec=""):
+    """How many ffmpeg encodes to run, and threads each one may use.
+
+    Auto (`jobs_arg` 0) is min(segments, CPUs, RAM / estimated-encode). An
+    explicit `--jobs N` is honoured even if it looks tight; we still divide
+    CPUs across workers so each libx264 does not spawn a full-machine pool.
+    """
+    cpus = _usable_cpus()
+    n_segments = max(1, n_segments)
+    job_bytes = _estimate_encode_bytes(src_w, src_h, out_w, out_h, codec)
+    avail = _mem_available()
+    mem_cap = None
+    if avail is not None and job_bytes > 0:
+        reserve = max(512 * 1024 * 1024, int(avail * 0.20))
+        mem_cap = max(1, (avail - reserve) // job_bytes)
+
     if jobs_arg and jobs_arg > 0:
-        return max(1, min(n_segments, jobs_arg))
-    return max(1, min(n_segments, os.cpu_count() or 1))
+        workers = max(1, min(n_segments, jobs_arg))
+        if mem_cap is not None and workers > mem_cap:
+            log.warning(
+                "  --jobs %d may OOM (~%.1f GiB/encode, %.1f GiB free; auto would use %d)",
+                workers, _giB(job_bytes), _giB(avail), mem_cap)
+    else:
+        workers = min(n_segments, cpus)
+        if mem_cap is not None:
+            workers = min(workers, mem_cap)
+        workers = max(1, workers)
+
+    threads = max(1, cpus // workers)
+    return workers, threads, job_bytes, avail
 
 
 def build_filter(crop, out_w, out_h, layout, fade_in, fade_out, dur, mute):
@@ -418,18 +545,26 @@ def build_filter(crop, out_w, out_h, layout, fade_in, fade_out, dur, mute):
     return vf, True
 
 
-def render_segment(src, start, dur, crop, out_path, args, out_w, out_h, keep_audio):
+def render_segment(src, start, dur, crop, out_path, args, out_w, out_h, keep_audio,
+                   threads=0):
     filt, mapped_audio = build_filter(
         crop, out_w, out_h, args.layout, True, True, dur, args.mute or not keep_audio)
 
-    cmd = ["ffmpeg", "-nostdin", "-v", "error",
-           "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src,
-           "-filter_complex", filt, "-map", "[v]"]
+    cmd = ["ffmpeg", "-nostdin", "-v", "error"]
+    if threads:
+        cmd += ["-threads", str(threads)]
+    cmd += ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src]
+    if threads:
+        cmd += ["-filter_complex_threads", str(threads)]
+    cmd += ["-filter_complex", filt, "-map", "[v]"]
     if mapped_audio:
         cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", args.audio_bitrate]
     else:
         cmd += ["-an"]
-    cmd += ["-c:v", "libx264", "-preset", args.preset, "-crf", str(args.crf),
+    cmd += ["-c:v", "libx264"]
+    if threads:
+        cmd += ["-threads", str(threads)]
+    cmd += ["-preset", args.preset, "-crf", str(args.crf),
             "-pix_fmt", "yuv420p", "-g", "120",
             "-movflags", "+faststart", out_path, "-y"]
     run(cmd)
@@ -437,8 +572,9 @@ def render_segment(src, start, dur, crop, out_path, args, out_w, out_h, keep_aud
 
 def _render_job(job):
     """Worker entry point: encode one rally, return its output byte size."""
-    src, start, dur, crop, out_path, args, out_w, out_h, keep_audio = job
-    render_segment(src, start, dur, crop, out_path, args, out_w, out_h, keep_audio)
+    src, start, dur, crop, out_path, args, out_w, out_h, keep_audio, threads = job
+    render_segment(src, start, dur, crop, out_path, args, out_w, out_h, keep_audio,
+                   threads)
     return os.path.getsize(out_path)
 
 
@@ -469,6 +605,55 @@ def pack(items, max_dur, max_bytes):
     return reels
 
 
+def write_reel(name, workdir, dar, items, out_path):
+    concat([r["path"] for r in items], out_path, workdir, dar)
+    dur = sum(r["dur"] for r in items)
+    size = os.path.getsize(out_path) / 1e6
+    log.info(f"wrote {out_path}  {int(dur // 60)}:{int(dur % 60):02d}  {size:.0f} MB")
+    return out_path
+
+
+def assemble_reels(name, workdir, dar, item_iter, max_dur, max_bytes):
+    """Pack segments as they finish and concat a reel as soon as a bin is full.
+
+    Does not wait for later source videos. The last (possibly short) reel of
+    this source is written when the iterator is exhausted.
+    """
+    pending = []
+    written = []
+
+    def emit(reel):
+        n = len(written) + 1
+        if n == 2:
+            dest = os.path.join(workdir, f"{name}_reel_1.mp4")
+            os.replace(written[0], dest)
+            written[0] = dest
+        suffix = f"_{n}" if n > 1 else ""
+        out = os.path.join(workdir, f"{name}_reel{suffix}.mp4")
+        written.append(write_reel(name, workdir, dar, reel, out))
+
+    def flush(final=False):
+        packed = pack(pending, max_dur, max_bytes)
+        if not packed:
+            return
+        if final:
+            done, rest = packed, []
+        elif len(packed) > 1:
+            done, rest = packed[:-1], packed[-1]
+        else:
+            return
+        pending.clear()
+        pending.extend(rest)
+        for reel in done:
+            emit(reel)
+
+    for item in item_iter:
+        pending.append(item)
+        flush(final=False)
+    flush(final=True)
+    return written
+
+
 # --------------------------------------------------------------------------------------
 # main
 # --------------------------------------------------------------------------------------
@@ -480,32 +665,32 @@ def video_workdir(outdir, name):
     return path
 
 
-def process(src, args, index):
+def process(src, args):
     name = os.path.splitext(os.path.basename(src))[0]
     workdir = video_workdir(args.outdir, name)
     info = probe(src)
-    log(f"{os.path.basename(src)}: {info['width']}x{info['height']} "
-        f"{info['fps']:.2f}fps {info['codec']} {info['duration']:.0f}s")
-    log(f"  workdir: {workdir}")
+    log.info(f"{os.path.basename(src)}: {info['width']}x{info['height']} "
+             f"{info['fps']:.2f}fps {info['codec']} {info['duration']:.0f}s")
+    log.info(f"  workdir: {workdir}")
 
     audio_ok = has_audio(src)
     if not audio_ok:
-        log("  !! no audio stream - cannot detect rallies, skipping")
+        log.warning("no audio stream - cannot detect rallies, skipping")
         return []
 
     wav = os.path.join(workdir, f"{name}.wav")
     raw = os.path.join(workdir, f"{name}.raw")
     extract_analysis(src, wav_path=wav, raw_path=raw)
     onsets, adur = detect_onsets(wav)
-    log(f"  {len(onsets)} ball-strike onsets ({len(onsets) / max(adur, 1) * 60:.0f}/min)")
+    log.info(f"  {len(onsets)} ball-strike onsets ({len(onsets) / max(adur, 1) * 60:.0f}/min)")
 
     frames = load_keyframes(raw)
 
     invalid = [] if args.no_framing_check else find_invalid_ranges(frames, info["duration"])
     if invalid:
         lost = sum(b - a for a, b in invalid)
-        log(f"  dropping {lost:.0f}s of off-framing / setup footage: "
-            + ", ".join(f"{a:.0f}-{b:.0f}s" for a, b in invalid[:6]))
+        log.info(f"  dropping {lost:.0f}s of off-framing / setup footage: "
+                 + ", ".join(f"{a:.0f}-{b:.0f}s" for a, b in invalid[:6]))
 
     if args.crop:
         crop = args.crop
@@ -516,20 +701,20 @@ def process(src, args, index):
             mask[int(a / spf):int(math.ceil(b / spf))] = False
         crop = find_action_region(frames, info["width"], info["height"],
                                   mask if mask.sum() > 5 else None)
-    log(f"  action region: {crop[2]}x{crop[3]} at +{crop[0]}+{crop[1]}")
+    log.info(f"  action region: {crop[2]}x{crop[3]} at +{crop[0]}+{crop[1]}")
 
     thresh, frac, segs = segments_for_target(onsets, info["duration"], invalid, args.keep)
     total = sum(e - s for s, e in segs)
-    log(f"  {len(segs)} rallies, {total:.0f}s kept ({frac * 100:.0f}% of usable footage), "
-        f"density threshold {thresh:.2f}")
+    log.info(f"  {len(segs)} rallies, {total:.0f}s kept ({frac * 100:.0f}% of usable footage), "
+             f"density threshold {thresh:.2f}")
 
     cutlist = os.path.join(workdir, f"{name}_cuts.csv")
     write_cutlist(cutlist, os.path.abspath(src), segs)
-    log(f"  cut list: {cutlist}")
+    log.info(f"  cut list: {cutlist}")
 
     if args.dry_run:
         for s, e in segs:
-            log(f"    {s:7.1f} - {e:7.1f}  ({e - s:.1f}s)")
+            log.info(f"    {format_timestamp(s)} - {format_timestamp(e)}  ({e - s:.1f}s)")
         return []
 
     if args.layout == "vertical":
@@ -541,25 +726,30 @@ def process(src, args, index):
         g = math.gcd(out_w, out_h)
         dar = f"{out_w // g}:{out_h // g}"
 
+    workers, threads, job_bytes, avail = render_parallelism(
+        args.jobs, len(segs), info["width"], info["height"], out_w, out_h,
+        info["codec"])
     jobs = [
         (src, s, e - s, crop, os.path.join(workdir, f"{name}_seg{i:03d}.mp4"),
-         args, out_w, out_h, audio_ok)
+         args, out_w, out_h, audio_ok, threads)
         for i, (s, e) in enumerate(segs)
     ]
-    workers = render_worker_count(args.jobs, len(jobs))
-    log(f"  rendering {len(jobs)} rallies with {workers} workers")
-    try:
-        with multiprocessing.Pool(workers) as pool:
-            sizes = pool.map(_render_job, jobs)
-    except Exception as exc:
-        sys.exit(f"error: rally encode failed: {exc}")
+    mem_note = (f", ~{_giB(job_bytes):.1f} GiB/encode"
+                + (f", {_giB(avail):.1f} GiB free" if avail is not None else ""))
+    log.info(f"  rendering {len(jobs)} rallies with {workers} workers "
+             f"({threads} threads each{mem_note})")
+    max_bytes = int(args.max_size_mb * 1000 * 1000) if args.max_size_mb else 0
 
-    rendered = [
-        {"path": job[4], "dur": job[2], "size": size}
-        for job, size in zip(jobs, sizes)
-    ]
-    return [{"name": name, "index": index, "dar": dar, "workdir": workdir,
-             "items": rendered}]
+    def rendered_items():
+        try:
+            with multiprocessing.Pool(workers) as pool:
+                for job, size in zip(jobs, pool.imap(_render_job, jobs)):
+                    yield {"path": job[4], "dur": job[2], "size": size}
+        except Exception as exc:
+            sys.exit(f"error: rally encode failed: {exc}")
+
+    return assemble_reels(name, workdir, dar, rendered_items(),
+                          args.max_duration, max_bytes)
 
 
 def main():
@@ -579,7 +769,7 @@ def main():
                    help="'vertical' = 9:16 on a blurred backdrop; 'original' = keep the crop's aspect")
     p.add_argument("--width", type=int, default=1080, help="output width in pixels")
     p.add_argument("--jobs", type=int, default=0, metavar="N",
-                   help="parallel rally encodes (0 = auto: CPU count)")
+                   help="parallel rally encodes (0 = auto: min of CPUs and RAM)")
     p.add_argument("--crf", type=int, default=17,
                    help="libx264 quality; lower is better")
     p.add_argument("--preset", default="veryfast",
@@ -593,6 +783,7 @@ def main():
     p.add_argument("--dry-run", action="store_true",
                    help="analyse, write cut-list CSV, render nothing")
     args = p.parse_args()
+    configure_logging()
 
     for tool in ("ffmpeg", "ffprobe"):
         if shutil.which(tool) is None:
@@ -609,28 +800,15 @@ def main():
     os.makedirs(args.outdir, exist_ok=True)
 
     sources = expand_inputs(args.input)
-    log(f"inputs: {len(sources)} video(s)")
-    groups = []
-    for n, src in enumerate(sources, 1):
-        groups += process(src, args, n)
+    log.info(f"inputs: {len(sources)} video(s)")
+    written = []
+    for src in sources:
+        written += process(src, args)
 
     if args.dry_run:
         return
 
-    max_bytes = int(args.max_size_mb * 1000 * 1000) if args.max_size_mb else 0
-    written = []
-    for g in groups:
-        reels = pack(g["items"], args.max_duration, max_bytes)
-        for i, reel in enumerate(reels, 1):
-            suffix = f"_{i}" if len(reels) > 1 else ""
-            out = os.path.join(g["workdir"], f"{g['name']}_reel{suffix}.mp4")
-            concat([r["path"] for r in reel], out, g["workdir"], g["dar"])
-            dur = sum(r["dur"] for r in reel)
-            size = os.path.getsize(out) / 1e6
-            log(f"wrote {out}  {int(dur // 60)}:{int(dur % 60):02d}  {size:.0f} MB")
-            written.append(out)
-
-    log(f"done - {len(written)} reel(s) under {args.outdir}")
+    log.info(f"done - {len(written)} reel(s) under {args.outdir}")
 
 
 if __name__ == "__main__":
