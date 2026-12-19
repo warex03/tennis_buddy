@@ -11,7 +11,8 @@ What it does
    (setup / repositioning / empty court) using keyframe background differencing.
 4. Auto-detects the region of the frame where play happens.
 5. Re-frames to vertical 9:16: the play region sits on a blurred, darkened copy of
-   itself so no player is ever cropped out of frame.
+   itself so no player is ever cropped out of frame. `--layout native` skips all
+   re-framing and keeps the full source frame at its original resolution.
 6. Packs the rallies into reels bounded by both a max duration and a max file size,
    splitting only on rally boundaries.
 
@@ -530,6 +531,10 @@ def build_filter(crop, out_w, out_h, layout, fade_in, fade_out, dur, mute):
             f"[fg]{crop_f},scale={out_w}:-2:flags=lanczos,setsar=1[f];"
             f"[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]"
         )
+    elif layout == "native":
+        # Full frame, source resolution and pixel aspect; only round to even
+        # dimensions, which yuv420p/libx264 require.
+        vf = "[0:v]crop=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]"
     else:
         vf = f"[0:v]{crop_f},scale={out_w}:-2:flags=lanczos,setsar=1,format=yuv420p[v]"
 
@@ -579,13 +584,16 @@ def _render_job(job):
 
 
 def concat(parts, out_path, workdir, dar):
+    """Stream-copy join. `dar` None keeps the segments' own aspect ratio."""
     listfile = os.path.join(workdir, f"concat_{os.path.basename(out_path)}.txt")
     with open(listfile, "w") as f:
         for p in parts:
             f.write(f"file '{os.path.abspath(p)}'\n")
-    run(["ffmpeg", "-nostdin", "-v", "error", "-f", "concat", "-safe", "0",
-         "-i", listfile, "-c", "copy", "-aspect", dar,
-         "-movflags", "+faststart", out_path, "-y"])
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-f", "concat", "-safe", "0",
+           "-i", listfile, "-c", "copy"]
+    if dar:
+        cmd += ["-aspect", dar]
+    run(cmd + ["-movflags", "+faststart", out_path, "-y"])
 
 
 def pack(items, max_dur, max_bytes):
@@ -692,7 +700,9 @@ def process(src, args):
         log.info(f"  dropping {lost:.0f}s of off-framing / setup footage: "
                  + ", ".join(f"{a:.0f}-{b:.0f}s" for a, b in invalid[:6]))
 
-    if args.crop:
+    if args.layout == "native":
+        crop = (0, 0, info["width"], info["height"])
+    elif args.crop:
         crop = args.crop
     else:
         spf = info["duration"] / max(len(frames), 1)
@@ -701,7 +711,8 @@ def process(src, args):
             mask[int(a / spf):int(math.ceil(b / spf))] = False
         crop = find_action_region(frames, info["width"], info["height"],
                                   mask if mask.sum() > 5 else None)
-    log.info(f"  action region: {crop[2]}x{crop[3]} at +{crop[0]}+{crop[1]}")
+    if args.layout != "native":
+        log.info(f"  action region: {crop[2]}x{crop[3]} at +{crop[0]}+{crop[1]}")
 
     thresh, frac, segs = segments_for_target(onsets, info["duration"], invalid, args.keep)
     total = sum(e - s for s, e in segs)
@@ -720,6 +731,11 @@ def process(src, args):
     if args.layout == "vertical":
         out_w, out_h = args.width, int(round(args.width * 16 / 9)) // 2 * 2
         dar = "9:16"
+    elif args.layout == "native":
+        # Source size as decoded; ffmpeg auto-rotates phone footage, so leave
+        # the display aspect to the segments rather than forcing one here.
+        out_w, out_h = info["width"], info["height"]
+        dar = None
     else:
         out_w = args.width
         out_h = int(round(args.width * crop[3] / crop[2])) // 2 * 2
@@ -765,9 +781,11 @@ def main():
     p.add_argument("--max-duration", type=float, default=240.0, help="max reel length, seconds")
     p.add_argument("--max-size-mb", type=float, default=100.0,
                    help="max reel size in MB (0 disables)")
-    p.add_argument("--layout", choices=["vertical", "original"], default="vertical",
-                   help="'vertical' = 9:16 on a blurred backdrop; 'original' = keep the crop's aspect")
-    p.add_argument("--width", type=int, default=1080, help="output width in pixels")
+    p.add_argument("--layout", choices=["vertical", "original", "native"], default="vertical",
+                   help="'vertical' = 9:16 on a blurred backdrop; 'original' = keep the crop's "
+                        "aspect; 'native' = full source frame at source resolution")
+    p.add_argument("--width", type=int, default=1080,
+                   help="output width in pixels (ignored by --layout native)")
     p.add_argument("--jobs", type=int, default=0, metavar="N",
                    help="parallel rally encodes (0 = auto: min of CPUs and RAM)")
     p.add_argument("--crf", type=int, default=17,
@@ -777,7 +795,8 @@ def main():
     p.add_argument("--audio-bitrate", default="192k")
     p.add_argument("--mute", action="store_true", help="drop audio (add music later in-app)")
     p.add_argument("--crop", type=str, default=None,
-                   help="override auto-detected action region, as WxH+X+Y")
+                   help="override auto-detected action region, as WxH+X+Y "
+                        "(ignored by --layout native)")
     p.add_argument("--no-framing-check", action="store_true",
                    help="keep footage even if the camera framing changes")
     p.add_argument("--dry-run", action="store_true",

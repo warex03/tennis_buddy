@@ -23,6 +23,10 @@ pointed elsewhere, or blocked is detected and excluded before cutting.
 actually happens, so the crop is derived from the footage rather than guessed.
 - **9:16 re-framing without clipping players.** The play area is composited over
 a blurred, darkened copy of itself, so nobody gets cropped out of frame.
+- **Native mode.** `--layout native` skips re-framing entirely: full source
+frame, original resolution and frame rate, no backdrop. Handy for review/coaching
+footage or editing elsewhere. Note the output is much larger than a 1080-wide
+reel, so `--max-size-mb` splits reels sooner — raise or disable it (`0`) as needed.
 - **Adaptive tightness.** `--keep` sets how much of the usable footage to retain;
 the density threshold is solved for automatically per clip.
 - **Size- and duration-bounded reels.** Reels are bin-packed against both a max
@@ -63,6 +67,7 @@ Extra flags via `ARGS`; a specific file/folder via `INPUT` (path inside the cont
 make dry-run INPUT=inputs/1.MP4    # see cut list w/o spending time on encoding
 make run INPUT=inputs/2026-08-01   # nested folder (see below)
 make run ARGS='--keep 0.4 --mute'
+make run ARGS='--layout native'    # full frame at source resolution, no backdrop
 ```
 
 a folder expands to all videos **directly** inside it (`.mp4`, `.mov`, `.mkv`, `.avi`, `.m4v`, `.webm`) — **not recursive**. 
@@ -163,14 +168,14 @@ music in-app.
 | `--keep`             | `0.55`     | Target share of usable footage to retain; lower is tighter                   |
 | `--max-duration`     | `240`      | Max reel length in seconds                                                   |
 | `--max-size-mb`      | `100`      | Max reel size; `0` disables the size cap                                     |
-| `--layout`           | `vertical` | `vertical` = 9:16 on a blurred backdrop, `original` = keep the crop's aspect |
-| `--width`            | `1080`     | Output width in pixels                                                       |
+| `--layout`           | `vertical` | `vertical` = 9:16 on a blurred backdrop, `original` = keep the crop's aspect, `native` = full source frame at source resolution |
+| `--width`            | `1080`     | Output width in pixels (ignored by `native`)                                 |
 | `--jobs`             | `0` (auto) | Parallel rally encodes; auto = min of CPUs and RAM                           |
 | `--crf`              | `17`       | libx264 quality; lower is better                                             |
 | `--preset`           | `veryfast` | libx264 speed preset                                                         |
 | `--audio-bitrate`    | `192k`     | AAC bitrate                                                                  |
 | `--mute`             | off        | Drop audio entirely                                                          |
-| `--crop`             | auto       | Override the action region, as `WxH+X+Y`                                     |
+| `--crop`             | auto       | Override the action region, as `WxH+X+Y` (ignored by `native`)               |
 | `--no-framing-check` | off        | Keep footage even when the camera framing changes                            |
 | `--dry-run`          | off        | Analyse, write cut-list CSV, render nothing                                  |
 
