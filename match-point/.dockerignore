@@ -1,0 +1,15 @@
+node_modules
+.next
+.vercel
+out
+.git
+.env*
+*.md
+*.tsbuildinfo
+public/sw.js
+public/sw.js.map
+prototype
+supabase
+tests
+Dockerfile
+.dockerignore

@@ -1,5 +1,8 @@
 services:
+  # One-shot command-line tool, not a server. The profile keeps it out of `docker compose up`;
+  # `docker compose run tennis-reels` (make run) still works because it names the service
   tennis-reels:
+    profiles: [tools]
     build: ./short-balls
     image: tennis-reels
     environment:
@@ -20,3 +23,15 @@ services:
         target: /work/reels
         bind:
           create_host_path: true
+
+  match-point:
+    build: ./match-point
+    env_file:
+      - path: ./match-point/.env
+        required: false
+    volumes:
+      - ./match-point:/app
+      - /app/node_modules
+      - /app/.next
+    ports:
+      - "${MATCH_POINT_PORT:-3000}:3000"

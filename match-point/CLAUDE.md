@@ -5,8 +5,9 @@ Read `DESIGN.md` before writing code. It holds the settled product requirements,
 ## What this is
 - `prototype/` is the working reference app in plain HTML and JavaScript (`index.html` and `matchmaking.js`) for behaviour, pure logic and visual design.
 - `supabase/migrations/0001_init.sql` is the hardened Postgres schema: multi-club + standalone tournaments, PIN-based court-side scorer onboarding, RLS, atomic match/round RPCs, offline checkout lock, `match_edits` audit trigger and sanitized Realtime Broadcast.
+- `supabase/migrations/0003_players_in_several_clubs.sql` lets one person be in several clubs: a card (`players` row) per club, linked by `person_id`. Never show one club's names to the organizers of another.
 - `tests/` contains legacy prototype check scripts for reference only.
-- **The job:** build the production app inside `match-point/` using Next.js (`output: 'standalone'`), TypeScript, Dexie, Serwist and Supabase, packaged with a `Dockerfile` and wired into the repo root `docker-compose.yml` and `Makefile`, one build step at a time.
+- **The job:** build the production app inside `match-point/` using Next.js, TypeScript, Dexie, Serwist and Supabase, one build step at a time. It is deployed on Vercel (root directory `match-point`). The `Dockerfile`, root `docker-compose.yml` entry and `make up`, `make logs` and `make down` are for running it locally.
 
 ## Rules
 - **Do not create automated tests (no Vitest, no Playwright test suites) for now.** Verify each step against the manual checklist in `DESIGN.md`.

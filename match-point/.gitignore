@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.vercel/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Written by `serwist build`
+public/sw.js
+public/sw.js.map
+
+.env*
+!.env.example

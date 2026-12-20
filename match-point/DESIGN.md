@@ -4,12 +4,12 @@ Dec 20, 2026 · @Arvin Dino
 
 ## Start here
 
-A working prototype already proves out live scoring, match-making, ratings, offline mode and multi-device play. The job now is to rebuild it as a production offline-first web app backed by Supabase and packaged as a Dockerized Next.js service inside `match-point/` (orchestrated from the repo root `docker-compose.yml` and `Makefile`).
+A working prototype already proves out live scoring, match-making, ratings, offline mode and multi-device play. The job now is to rebuild it as a production offline-first web app inside `match-point/`, backed by Supabase and deployed on Vercel. A Docker image, run from the repo root `docker-compose.yml` and `Makefile`, stays available for local use.
 
 | What | Where | Treat it as |
 | --- | --- | --- |
 | Working prototype | `prototype/index.html` and `prototype/matchmaking.js` | Reference for behaviour, pure logic and look |
-| Database migration | `supabase/migrations/0001_init.sql` | Source-of-truth schema, RLS policies, RPCs and Broadcast triggers |
+| Database migrations | `supabase/migrations/` | Source-of-truth schema, RLS policies, RPCs and Broadcast triggers: `0001_init.sql`, then `0002` (grants, members by email) and `0003` (players in several clubs) |
 | This document | `DESIGN.md` | Authoritative requirements, settled decisions and build plan |
 | Legacy prototype checks | `tests/` | Prototype reference scripts only — **do not create new automated test suites for now** |
 
@@ -26,6 +26,7 @@ A working prototype already proves out live scoring, match-making, ratings, offl
 | Word | Meaning |
 | --- | --- |
 | Club | Optional workspace owning a shared player pool, member roles and tournaments. Standalone tournaments without a club are also supported |
+| Card | A player as one club knows them: name, nickname, level, removed or not. Someone who plays in several clubs has a card in each, linked by `person_id` |
 | Side | One player in singles, two in doubles. Side 0 is blue, side 1 is yellow |
 | Super admin | Club creator/owner, or standalone tournament creator. Owns member roles and Offline Mode checkout |
 | Admin | Can manage tournaments, players, pairings, line-ups, PINs and result edits |
@@ -53,7 +54,7 @@ A bye is always 1 player per row (in both singles and doubles) and is created as
 
 ### Clubs, sign-in and tournament switcher
 
-- **Admins** sign in with Google or email (magic link / OTP). Once signed in, an organizer can create or open a **Club**, or create a **Standalone tournament** without a club.
+- **Admins** sign in with Google. Once signed in, an organizer can create or open a **Club**, or create a **Standalone tournament** without a club.
 - **Multiple active tournaments** can run side-by-side (within a club or standalone). A header switcher / home list shows active tournaments first and archived (`finished_at` set) tournaments underneath.
 - **Scorers** join an active tournament without creating an account: they scan the **Scorer Join QR** (`/join/<slug>`) or type the 4–16 character **Scorer PIN**, which signs in anonymously with Supabase Auth and calls `join_tournament_with_pin`.
 
@@ -113,8 +114,10 @@ A bye is always 1 player per row (in both singles and doubles) and is created as
 - Format: best of 1, 3 or 5 sets; 2–10 games per set; sudden death off, 1st or 2nd deuce; tie-break on or off, when it starts, points and win by 2; deciding set full or a match tie-break.
 - Presets: Standard, First to 5, Fast4, Pro set. A running match keeps the format snapshotted on the server when it started.
 - Players: scoped to the club (or to the organizer for standalone tournaments), with toggle for who is entered in this tournament and who is `away`. Fields: first name, last name, nickname and level (`newbie`, `beginner`, `intermediate`, `advanced`). Search appears from nine players.
+- **Add from another club** (under Players, needs a connection): pick someone from another club you run, or type the **player code** their club's organizer gets from the player card (8 characters, valid 7 days). They get a card here with the same name and level and enter the tournament. If someone here already has that name, the app asks whether it is the same person; **Yes** links the two cards.
+- The player card lists which other clubs count in the ratings, and can link to another club, show a player code, or **Unlink**. Editing or removing a player only ever changes this club's card.
 - Matches: **Create round robin** (singles only; atomic replacement when no match is ongoing) or **Add one match** by hand.
-- **Finish tournament**: marks `finished_at = now()` on this tournament (requiring no `ongoing` matches), immediately making its results part of the club's (or standalone owner's) rating history while leaving other active tournaments untouched.
+- **Finish tournament**: marks `finished_at = now()` on this tournament (requiring no `ongoing` matches), immediately making its results part of the club's (or standalone owner's) rating history, and of every other club its players are in, while leaving other active tournaments untouched.
 
 ### Pairing a round
 
@@ -133,7 +136,8 @@ The owner reviewed and settled all product, visual and architectural choices bel
 | Decision | Why | Ruled out |
 | --- | --- | --- |
 | Multiple clubs + multiple active tournaments + clubless tournaments | Supports separate clubs running concurrent events as well as casual one-off organizers | Single global tournament slot |
-| Admins use Google/email; Scorers join via tournament PIN / QR (anonymous auth) | Instant 3-second court-side onboarding without leaving the installed PWA for email apps | Forcing every court volunteer to create an account |
+| A player can be in several clubs, and results from all of them count in ratings and match-making (added by the owner on Dec 20, 2026) | People play in more than one club; starting from zero in each makes uneven matches | Ratings per club only; one shared card that every club can edit |
+| Admins use Google; Scorers join via tournament PIN / QR (anonymous auth) | Instant 3-second court-side onboarding without leaving the installed PWA for email apps | Forcing every court volunteer to create an account |
 | Speed beats accuracy: show first, save in the background | Scoring must never feel laggy | Waiting for the server on each tap |
 | One device scores a match; lock clears when leaving a finished match | Prevents dual-scoring and stops scorers editing closed matches later | Permanent device ownership after match end |
 | Scorers may record walkovers; full `match_edits` audit table | Courts can clear no-shows directly while admins retain a complete immutable audit log | Hiding walkovers behind admin-only ✏️, or untracked edits |
@@ -158,12 +162,14 @@ Fonts are Sofia Sans for text and Sofia Sans Extra Condensed for numbers.
 
 | Decision | Why | Ruled out |
 | --- | --- | --- |
-| Dockerized Next.js standalone service in `match-point/`, wired into root `docker-compose.yml` & `Makefile` | Matches the `tennis_buddy` monorepo architecture | Vercel-only deployment or per-service compose files |
+| Deploy `match-point/` on Vercel; keep the Docker image, wired into root `docker-compose.yml` & `Makefile`, for local use (changed by the owner on Dec 20, 2026) | Free automatic HTTPS, which the `.app` domain requires, and no server to keep running | Self-hosted Docker as the production setup; per-service compose files |
 | Single client app shell for `(app)` + cached offline role | Zero RSC navigation latency; cold reloads and dynamic match IDs work in Flight Mode even after 1h JWT expiry | Dynamic `/score/[matchId]` RSC routes and SSR auth-redirect middleware |
 | Store the point log, calculate live scores; snapshot `tournaments.format` server-side in `start_match` | Unlimited undo, accurate live SSR replay, and immune to stale client tournament configs | Client-supplied match format on start, or score-only storage |
 | Ordered causal command outbox in Dexie | `save_score` taps coalesce per match while `create_round` / `save_lineup` / `start_match` never race out of order | Unordered 4-way parallel document writes against multi-row RPCs |
 | Sanitized Broadcast on `matches`, `tournaments`, `tournament_players` and `players` | Keeps rosters, formats and scores in sync while hashing `device_id` (`md5`) so bearer locks cannot be spoofed | Broadcasting `matches` only, or broadcasting raw `device_id` |
 | Recalculate ratings by replaying scoped history, decaying RD up to `now` | Returning players have realistic uncertainty before Round 1; old result edits fix every later rating | Incremental rating deltas, or stale pre-Round-1 RD |
+| One card per club, linked by `players.person_id`, which only the RPCs in `0003` can set | Scoring, Offline Mode, Broadcast and the public page stay as they are; two cards that already exist can be linked without rewriting matches | A player–club join table; letting clients write `person_id` |
+| Other clubs' results come from `linked_history`: our players' own matches, with opponents as an id and a starting level | Keeps another club's names and results private. In a simulation the rating error was 76 points, against 74 with every match of those tournaments and 159 without the other club | Giving admins read access to other clubs' players and matches |
 | Match-making behind `buildInput`, `validate` and `run` with `balanced` fallback | Ready for server-side LLM pairing later without risking invalid rounds | Coupling pairing logic to UI components |
 
 ## Core logic reference
@@ -193,7 +199,7 @@ The pure functions live in `prototype/index.html` and `prototype/matchmaking.js`
 
 ### Ratings & match-making (`src/domain/matchmaking.ts`)
 
-- `rate(players, history, kind, now)` replays finished `played` and `retired` matches of that `kind` (`singles` and `doubles` never mix) within the club (or standalone owner scope) in chronological order, and inflates `rd` up to `now` (`Date.now()`) so returning players reflect time away before Round 1.
+- `rate(players, history, kind, now)` replays finished `played` and `retired` matches of that `kind` (`singles` and `doubles` never mix) within the club (or standalone owner scope), plus those its players had in finished tournaments of their other clubs, in chronological order, and inflates `rd` up to `now` (`Date.now()`) so returning players reflect time away before Round 1.
 - Starting ratings: Newbie `1000`, Beginner `1250`, Intermediate `1500`, Advanced `1750` (`RD 180`), Unset `1350` (`RD 280`). Bounds: `RD 45..300`.
 - `balanced` minimizes rating gap, repeat opponents/partners, and bye imbalance (`30` per earlier bye, `-2` per extra match played).
 
@@ -201,7 +207,7 @@ The pure functions live in `prototype/index.html` and `prototype/matchmaking.js`
 
 ```mermaid
 flowchart LR
-  subgraph Docker["Docker container: match-point (Next.js standalone)"]
+  subgraph Host["Vercel: match-point (Next.js)"]
     SSR["SSR & API: /login, /join/[slug], /t/[slug], /api/public/t/[slug]"]
     Shell["Static/cached client shell: /(app)"]
   end
@@ -211,7 +217,7 @@ flowchart LR
   end
   subgraph Supabase["Supabase"]
     RPC["Postgres RPCs & RLS"] --> PG["Postgres + match_edits trigger + sanitized Broadcast"]
-    Auth["Auth: Google/Email + Anonymous PIN"]
+    Auth["Auth: Google + Anonymous PIN"]
   end
   Shell -.->|precached| UI
   Dexie -->|ordered outbox| RPC
@@ -225,10 +231,10 @@ Use current stable npm releases when initializing `match-point/package.json` (no
 
 | Part | Package / Tool | Notes |
 | --- | --- | --- |
-| App framework | `next` (App Router, `output: 'standalone'`), `react`, `typescript` | Run inside `match-point/Dockerfile`; exposed via root `docker-compose.yml` & `Makefile` |
+| App framework | `next` (App Router), `react`, `typescript` | Deployed on Vercel with root directory `match-point`; `output: 'standalone'` only for the local Docker image |
 | Styling | `tailwindcss`, `shadcn/ui` | Follow device `prefers-color-scheme`; hardcode high-contrast blue/yellow scoring halves |
 | Backend client | `@supabase/supabase-js` | Browser client with persistent `localStorage` session; server client for `/t/[slug]` |
-| Local store & outbox | `dexie` | Normalized tables (`clubs`, `tournaments`, `players`, `tournament_players`, `matches`, `match_edits`) + `outbox` + `offline_copies` |
+| Local store & outbox | `dexie` | Normalized tables (`clubs`, `tournaments`, `players`, `tournament_players`, `matches`, `match_edits`) + `linked` (results from other clubs) + `outbox` + `offline_copies` |
 | PWA / offline shell | `@serwist/next`, `serwist` | Precache `/(app)` shell, fonts and icons so cold boot works in Flight Mode |
 | Validation & QR | `zod`, `qrcode.react` | Validate RPC inputs/format JSON; render `/t/<slug>` and `/join/<slug>` QR codes |
 
@@ -236,11 +242,11 @@ Use current stable npm releases when initializing `match-point/package.json` (no
 
 ```
 tennis_buddy/
-  docker-compose.yml            adds match-point service alongside tennis-reels
+  docker-compose.yml            adds match-point (local use) alongside tennis-reels
   Makefile                      adds match-point build/up/down/logs targets
   match-point/
-    Dockerfile                  multi-stage Node build producing Next.js standalone runner
-    README.md                   env vars, Supabase setup and local Docker commands
+    Dockerfile                  local image: multi-stage Node build, Next.js standalone runner
+    README.md                   Vercel and Supabase setup, env vars and local commands
     CLAUDE.md
     DESIGN.md
     supabase/migrations/
@@ -250,7 +256,7 @@ tennis_buddy/
       data/                     db.ts (Dexie), outbox.ts, sync.ts, realtime.ts, supabase.ts
       app/
         (app)/page.tsx          single client shell: clubs/tournaments, match list, match page, setup, scorer
-        login/page.tsx          Google / email sign-in for admins
+        login/page.tsx          Google sign-in for admins
         join/[slug]/page.tsx    PIN entry / QR landing for anonymous court-side scorers
         t/[slug]/page.tsx       SSR public scoreboard (short names + server-replayed live scores)
         api/public/t/[slug]/    5-second polling JSON endpoint backed by get_public_tournament
@@ -264,7 +270,8 @@ tennis_buddy/
 | `tournaments` | Club-scoped (`club_id`) or standalone (`club_id is null`, `owner_id`) tournaments, format, `is_public`, `has_scorer_pin`, `offline_device_id` checkout lock, `finished_at` |
 | `tournament_secrets` | Salted SHA-256 `scorer_pin_hash` with zero client RLS `SELECT` policies (prevents offline PIN brute-forcing) |
 | `tournament_members` | Standalone owners/admins and PIN-joined court-side scorers (`via_pin = true`) |
-| `players` | Scoped either to `club_id` or standalone `owner_id`; soft-deleted via `removed_at` |
+| `players` | One card per person per scope: either `club_id` or standalone `owner_id`; soft-deleted via `removed_at`. Cards with the same `person_id` are the same person |
+| `player_codes` | Codes for adding a player to a club run by someone else; zero client access |
 | `tournament_players` | Entries per tournament + `away` flag; trigger enforces matching `club_id` scope |
 | `matches` | `a1, a2, b1, b2`, point log, snapshotted `format`, `device_id` + `scorer_id` lock, `rev`, `edited` metadata; strict 1-player bye, distinct-player and state-machine `CHECK`s |
 | `match_edits` | Append-only audit log populated by `audit_match_edits` trigger on walkovers, early ends, manual results, result edits, reopens and resets |
@@ -279,6 +286,7 @@ tennis_buddy/
 | Record pre-match walkover | Yes | Yes | Yes | `record_walkover` |
 | Edit finished results, take over, reopen, reset | No | Yes | Yes | `takeover_match`, `reopen_match`, direct table update |
 | Setup, players, PINs, rounds, line-up swaps, round robin | No | Yes | Yes | `set_tournament_pin`, `create_round`, `create_round_robin`, `save_lineup`, table CRUD |
+| Add or link players from other clubs, player codes, unlink | No | Yes, of the club | Yes | `addable_players`, `add_linked_player`, `share_player`, `unlink_player`; `linked_history` feeds the ratings |
 | Offline Mode checkout & manual sync | No | No | Yes | `set_offline_checkout` + FK-ordered 3-way `plan()` sync |
 | Manage club/tournament members, delete tournament/club | No | No | Yes | RLS policies on `club_members`, `tournament_members`, `tournaments`, `clubs` |
 
@@ -294,23 +302,24 @@ tennis_buddy/
 
 Build in seven steps. Do **not** create unit or browser test suites during these steps; complete every manual verification check listed for a step before moving to the next.
 
-### Step 1: Dockerized Next.js skeleton & pure domain logic
+### Step 1: Next.js skeleton, Vercel deployment & pure domain logic
 
-Scaffold the Next.js (`output: 'standalone'`) + TypeScript + Tailwind app inside `match-point/`, add `match-point/Dockerfile` and `match-point/README.md`, wire `match-point` into root `docker-compose.yml` and `Makefile`, and port `scoring.ts`, `names.ts`, `tournament.ts`, `matchmaking.ts` and `sync.ts` verbatim from the updated prototype logic.
+Scaffold the Next.js + TypeScript + Tailwind app inside `match-point/`, add `match-point/README.md`, connect the repo to a Vercel project (root directory `match-point`), keep `match-point/Dockerfile` and the root `docker-compose.yml` and `Makefile` entries for local use, and port `scoring.ts`, `names.ts`, `tournament.ts`, `matchmaking.ts` and `sync.ts` verbatim from the updated prototype logic.
 
-- [ ] `docker compose build match-point` and `docker compose up match-point` boot the app cleanly from the repo root
+- [ ] The Vercel production deployment builds, opens over HTTPS at the production domain and serves `/sw.js`
+- [ ] `make up` boots the app cleanly from the repo root for local use
 - [ ] `src/domain/*` has zero imports from React, Next.js, Supabase or browser globals
 
 ### Step 2: Supabase project, migration & auth providers
 
-Apply `supabase/migrations/0001_init.sql` to the Supabase project, enable Google/Email Auth plus Anonymous Sign-Ins, and enable Realtime Broadcast authorization (`realtime.messages` RLS).
+Apply `supabase/migrations/0001_init.sql` to the Supabase project, enable Google Auth (Email off) plus Anonymous Sign-Ins, and enable Realtime Broadcast authorization (`realtime.messages` RLS).
 
 - [ ] `0001_init.sql` runs cleanly on the real Supabase project
 - [ ] Manual SQL/API check confirms an anonymous PIN-joined scorer can call `start_match`, `save_score`, `record_walkover` and `close_match`, cannot read `tournament_secrets` or other clubs, and loses write access once `close_match` runs
 
 ### Step 3: Sign-in, PIN join, clubs & tournament switcher
 
-Build `/login` (Google + Email), `/join/[slug]` (anonymous PIN join), local auth-role caching (no server redirect middleware on `/(app)`), and the Clubs / Standalone Tournaments switcher view inside `src/app/(app)/page.tsx`.
+Build `/login` (Google), `/join/[slug]` (anonymous PIN join), local auth-role caching (no server redirect middleware on `/(app)`), and the Clubs / Standalone Tournaments switcher view inside `src/app/(app)/page.tsx`.
 
 - [ ] An admin can sign in, create a club and a standalone tournament, run two active tournaments side-by-side, and set a Scorer PIN
 - [ ] A second browser (incognito) can scan/open `/join/<slug>`, enter the PIN, and land inside that tournament as a scorer without seesawing through email or seeing other clubs
@@ -337,6 +346,7 @@ Build the single-list tournament view, match result page with `match_edits` time
 
 - [ ] Same-first-name, nickname-preference and nickname-conflict fallback rules match between the tournament list and scoring halves (never inverting `Ana 1` and `Ana 2`)
 - [ ] Pairing a round, swapping players across waiting matches, and clearing Side 2 into 1-player bye(s) all save atomically
+- [ ] A player added from another club, by list and by code, brings their results into ratings and pairing; an organizer who isn't in that club sees no names from it, and **Unlink** takes the results out again
 - [ ] Editing or reopening a finished result updates downstream ratings and appends a visible entry in the match's edit history
 
 ### Step 7: Super-Admin Offline Mode sync & public QR page

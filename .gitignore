@@ -4,3 +4,5 @@ __pycache__/
 short-balls/inputs/
 short-balls/outputs/
 short-balls/reels/
+
+.env

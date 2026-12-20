@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["esnext", "webworker"], "types": [], "incremental": false, "plugins": [] },
+  "include": ["src/app/sw.ts"],
+  "exclude": ["node_modules"]
+}
