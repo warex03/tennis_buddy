@@ -2,12 +2,13 @@
 // The whole app behind one address. Nothing here waits for the server: it draws what is on this device
 // and lets the outbox, the live channel and the snapshots catch up behind it.
 import { useEffect, useState } from 'react';
-import { auth, onSession, startAuth } from '@/data/auth';
+import { auth, startAuth } from '@/data/auth';
 import { releaseOrphan } from '@/data/offline';
 import { onRefused, startOutbox } from '@/data/outbox';
 import { follow } from '@/data/realtime';
-import { refreshHistory, refreshHome } from '@/data/snapshot';
+import { refreshHistory } from '@/data/snapshot';
 import { useHome, useTournament, useWaiting, type TournamentView } from '@/data/view';
+import { useHomeSync } from '@/lib/refresh';
 import { onRefusal, picking, resume, session } from '@/lib/scoring-session';
 import { closeSheet, go, nav, sheet, startAdminSwitch, startNav, useAdminOn, useNow } from '@/lib/ui';
 import { Toast } from './bits';
@@ -33,13 +34,7 @@ export function Shell() {
     return () => { stopNav(); stopRefused() };
   }, []);
 
-  // The home list: at the start, after signing in, and whenever the app comes back to the front
-  useEffect(() => {
-    const refresh = () => { const id = auth.get().me?.id; if (id && document.visibilityState === 'visible') void refreshHome(id).catch(() => undefined) };
-    refresh(); const off = onSession(refresh);
-    addEventListener('online', refresh); document.addEventListener('visibilitychange', refresh);
-    return () => { off(); removeEventListener('online', refresh); document.removeEventListener('visibilitychange', refresh) };
-  }, []);
+  useHomeSync();
 
   // The open tournament: live, unless this device has it in Offline mode
   const offline = !!v?.offline, signedIn = !!me, club = v?.t.club_id ?? null;

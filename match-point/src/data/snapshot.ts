@@ -23,7 +23,7 @@ const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(
 const entryPath = (e: EntryRow) => at.entry(e.tournament_id, e.player_id), entryKey = (e: EntryRow) => [e.tournament_id, e.player_id];
 
 /** Without a session every query comes back empty, which must never be mistaken for "deleted". */
-async function signedIn(): Promise<void> { if (!await hasSession()) throw new Unreachable('signed out') }
+export async function signedIn(): Promise<void> { if (!await hasSession()) throw new Unreachable('signed out') }
 
 export async function refreshHome(uid: string): Promise<void> {
   await signedIn();

@@ -1,0 +1,5 @@
+# Add a workouts page with workouts per account
+Date: 2026-12-27
+Status: done
+What: New `/workouts` with today's session, an exercise library with 3D figures, and an interval timer. Signed-in people can tick off exercises, change the starter workouts and make their own; this is saved to their account in new tables (migration 0005). Without an account, or when only signed in anonymously to score, the workouts are a plain list and nothing is stored. The first version passed a build and checks against a scratch Supabase; the no-account change came later and only had typecheck and lint. Migration 0005 still has to be run on the real Supabase project; not committed when logged.
+Files: match-point/supabase/migrations/0005_workouts.sql, match-point/src/app/workouts/, match-point/src/components/workouts/, match-point/src/domain/ (exercises, body-map, starters, workouts), match-point/src/data/, match-point/src/lib/ (workouts, interval-timer), match-point/src/vendor/talktofit/, match-point/public/exercises-3d/, match-point/next.config.ts, match-point/serwist.config.mjs, match-point/DESIGN.md, match-point/README.md, match-point/CLAUDE.md

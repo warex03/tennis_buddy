@@ -9,7 +9,7 @@ A working prototype already proves out live scoring, match-making, ratings, offl
 | What | Where | Treat it as |
 | --- | --- | --- |
 | Working prototype | `prototype/index.html` and `prototype/matchmaking.js` | Reference for behaviour, pure logic and look |
-| Database migrations | `supabase/migrations/` | Source-of-truth schema, RLS policies, RPCs and Broadcast triggers: `0001_init.sql`, then `0002` (grants, members by email), `0003` (players in several clubs) and `0004` (scoring from the public link) |
+| Database migrations | `supabase/migrations/` | Source-of-truth schema, RLS policies, RPCs and Broadcast triggers: `0001_init.sql`, then `0002` (grants, members by email), `0003` (players in several clubs), `0004` (scoring from the public link) and `0005` (workouts) |
 | This document | `DESIGN.md` | Authoritative requirements, settled decisions and build plan |
 | Legacy prototype checks | `tests/` | Prototype reference scripts only — **do not create new automated test suites for now** |
 
@@ -132,6 +132,27 @@ A bye is always 1 player per row (in both singles and doubles) and is created as
 - Until a match starts, the admin can change its players. Choosing someone from another waiting match in that round swaps the two atomically (`save_lineup`). Leaving Side 2 empty turns it into 1-player bye row(s) (splitting a 2-player doubles team into two 1-player byes).
 - Doubles uses round-by-round pairing and manual match entry only; partners rotate freely each round.
 
+### Dashboard (`/dashboard`)
+
+Where people land after signing in with Google, and their profile page.
+
+- The five most relevant tournaments, active ones first, and the clubs with this person’s role. Match Point is where they are created and changed.
+- Today’s workout with what is done so far: one with ticks today, or else the one opened last on this device.
+- The profile: name and email from Google, and signing out.
+- Prerendered and drawn from the device like the rest, so it opens in Flight Mode. Without an account it only offers to sign in.
+
+### Workouts (`/workouts`)
+
+A tool of its own, next to the tournaments: no clubs, no members, no public link.
+
+- **Today’s workout**: pick a workout. The body map shows the muscles it trains; tapping one filters the library.
+- **Five starter workouts** for everyone: Strength A, Strength B, Conditioning, Arm care and Warm-up.
+- **Signed-in people** can tick off exercises. Ticks belong to a day, so everything is open again tomorrow. They can also change a starter (name, note, exercises, order, sets and reps), go back to the original, remove it and bring it back, and make and delete their own workouts. All of it, with the 3D figure and the timer settings, belongs to the account and is the same on every device.
+- **Everyone else**, including people who only signed in anonymously to score, can look at the starters and the library and use the timer. Nothing can be ticked off, and nothing they do is stored, on a server or on the device: a changed timer is back to normal when the page is opened again.
+- **Library**: 39 exercises with steps, common mistakes and muscles. Each opens in 3D, which can be turned, slowed down and paused.
+- **Interval timer** at match pace: three presets, or your own work, rest, points per game, changeover and games. It keeps the screen on while it runs.
+- In Flight Mode everything works except the 3D view, which says so and offers to try again.
+
 ## Decisions
 
 The owner reviewed and settled all product, visual and architectural choices below.
@@ -150,6 +171,8 @@ The owner reviewed and settled all product, visual and architectural choices bel
 | Doubles: round-by-round pairing + manual add only; 1 player per bye row everywhere | Partners rotate per round; 1-player bye rows keep standings and constraints uniform | Doubles full round robin; 2-player bye rows |
 | Prefer nickname when conflict-free; fall back to prototype rule | Short, familiar court names (`Chris`) without ambiguity when nicknames collide | Ignoring nicknames on single-word first names |
 | Public `/t/<slug>` shows short names when `is_public`, refreshing every 5s via sanitized server route | Visitors get live scores with zero leak of last names, levels, ratings or Realtime tokens | Exposing `players` or Realtime channels directly to `anon` |
+| Workouts are customized per account, not per device. Without an account nothing can be ticked off and nothing is stored (added by the owner on Dec 26, 2026) | The same workouts on the phone at the gym and the laptop at home, and nothing left behind for people who only look | Keeping them in the browser |
+| Signing in always leads to the dashboard (added by the owner on Dec 26, 2026) | One place to start from, whether someone runs tournaments, trains or does both | Going back to the page they came from |
 | No automated tests created during the initial build | Prioritize shipping the working rebuild rapidly; verify via manual step checklists | Writing Vitest and Playwright suites right now |
 
 ### Look
@@ -176,6 +199,9 @@ Fonts are Sofia Sans for text and Sofia Sans Extra Condensed for numbers.
 | Recalculate ratings by replaying scoped history, decaying RD up to `now` | Returning players have realistic uncertainty before Round 1; old result edits fix every later rating | Incremental rating deltas, or stale pre-Round-1 RD |
 | One card per club, linked by `players.person_id`, which only the RPCs in `0003` can set | Scoring, Offline Mode, Broadcast and the public page stay as they are; two cards that already exist can be linked without rewriting matches | A player–club join table; letting clients write `person_id` |
 | Other clubs' results come from `linked_history`: our players' own matches, with opponents as an id and a starting level | Keeps another club's names and results private. In a simulation the rating error was 76 points, against 74 with every match of those tournaments and 159 without the other club | Giving admins read access to other clubs' players and matches |
+| Starter workouts are in the code; a `workouts` row with the same id replaces one | A new account needs no rows, two devices can’t make double copies, and deleting the row brings the original back | Copying the starters into every account |
+| One `workout_ticks` row per exercise per day | Two devices never overwrite each other’s ticks, and earlier days are kept for a later history page | One list of ticks per workout |
+| three.js and the 3D files are only downloaded when an exercise is opened, and left out of the precache | About 590 KB of script and 23 MB of files that nobody needs for scoring | Precaching them with the app |
 | Match-making behind `buildInput`, `validate` and `run` with `balanced` fallback | Ready for server-side LLM pairing later without risking invalid rounds | Coupling pairing logic to UI components |
 
 ## Core logic reference
@@ -214,7 +240,7 @@ The pure functions live in `prototype/index.html` and `prototype/matchmaking.js`
 ```mermaid
 flowchart LR
   subgraph Host["Vercel: match-point (Next.js)"]
-    SSR["Pages & API: / (Tennis Buddy), /login, /t/[slug], /api/public/t/[slug]"]
+    SSR["Pages & API: / (Tennis Buddy), /dashboard, /workouts, /login, /t/[slug], /api/public/t/[slug]"]
     Shell["Static/cached client shell: /(app)"]
   end
   subgraph Device["Phone or tablet (installed PWA, Serwist)"]
@@ -237,11 +263,12 @@ Use current stable npm releases when initializing `match-point/package.json` (no
 
 | Part | Package / Tool | Notes |
 | --- | --- | --- |
-| App framework | `next` (App Router), `react`, `typescript` | Deployed on Vercel with root directory `match-point`; `output: 'standalone'` only for the local Docker image |
+| App framework | `next` (App Router), `react`, `typescript` | TypeScript 7 for type checks, with 6 beside it for ESLint and `next build` (see `README.md`). Deployed on Vercel with root directory `match-point`; `output: 'standalone'` only for the local Docker image |
 | Styling | `tailwindcss`, `shadcn/ui` | Follow device `prefers-color-scheme`; hardcode high-contrast blue/yellow scoring halves |
 | Backend client | `@supabase/supabase-js` | Browser client with persistent `localStorage` session; server client for `/t/[slug]` |
-| Local store & outbox | `dexie` | Normalized tables (`clubs`, `tournaments`, `players`, `tournament_players`, `matches`, `match_edits`) + `linked` (results from other clubs) + `shared` (tournaments opened from a link) + `outbox` + `offline_copies` |
+| Local store & outbox | `dexie` | Normalized tables (`clubs`, `tournaments`, `players`, `tournament_players`, `matches`, `match_edits`) + `linked` (results from other clubs) + `shared` (tournaments opened from a link) + `workouts`, `workout_ticks`, `workout_settings` + `outbox` + `offline_copies` |
 | PWA / offline shell | `@serwist/next`, `serwist` | Precache `/(app)` shell, fonts and icons so cold boot works in Flight Mode |
+| 3D exercises | `three` | Used by the player in `src/vendor/talktofit`, loaded on demand |
 | Validation & QR | `zod`, `qrcode.react` | Validate RPC inputs/format JSON; render the `/t/<slug>` QR code |
 
 ### Folders
@@ -262,7 +289,9 @@ tennis_buddy/
       data/                     db.ts (Dexie), outbox.ts, sync.ts, realtime.ts, supabase.ts
       app/
         (app)/page.tsx          single client shell: clubs/tournaments, match list, match page, setup, scorer
-        login/page.tsx          Google sign-in for admins
+        dashboard/page.tsx      Where signing in leads: tournaments, clubs, today’s workout and the profile (src/components/dashboard)
+        workouts/page.tsx       Workouts, exercise library and interval timer (src/components/workouts)
+        login/page.tsx          Google sign-in for admins and for people with their own workouts, then on to /dashboard
         page.tsx                Tennis Buddy: what each tool does, with Match Point first
         t/[slug]/page.tsx       SSR public page (short names + server-replayed live scores); tap a match to score it
         api/public/t/[slug]/    5-second polling JSON endpoint backed by get_public_tournament
@@ -281,6 +310,7 @@ tennis_buddy/
 | `matches` | `a1, a2, b1, b2`, point log, snapshotted `format`, `device_id` + `scorer_id` lock, `rev`, `edited` metadata; strict 1-player bye, distinct-player and state-machine `CHECK`s |
 | `match_scoring` | When the device that holds a match was last heard of; zero client access, read through `is_being_scored` |
 | `match_edits` | Append-only audit log populated by `audit_match_edits` trigger on walkovers, early ends, manual results, result edits, reopens and resets |
+| `workouts`, `workout_ticks`, `workout_settings` | Each account’s own workouts, what was done on which day, and the 3D figure and timer. RLS shows and changes only your own rows; no Broadcast |
 
 ### Permissions & RPC summary
 

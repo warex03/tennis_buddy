@@ -2,7 +2,15 @@ import { Fragment, type ReactNode } from 'react';
 import type { RowView } from '@/lib/rows';
 import type { SetScore, Side } from '@/domain/scoring';
 import type { MatchStatus } from '@/domain/tournament';
+import type { Role } from '@/data/types';
 import { useToast } from '@/lib/ui';
+
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+export const ROLE: Record<Role, string> = { super_admin: 'Owner', admin: 'Admin', scorer: 'Scorer' };
+
+export const Waiting = ({ n }: { n: number }) => <p className="hint mb-2.5" role="status">Waiting for a connection. {plural(n, 'change is', 'changes are')} saved on this device.</p>;
+/** The server no longer accepts this sign-in. What is on the device keeps working. */
+export const SignInAgain = () => <div className="mt-2 mb-2.5 flex items-center justify-between gap-3 rounded-[10px] bg-muted py-2 pr-2 pl-3.5 text-[15px] leading-tight"><span>Sign in again to send and receive changes.</span><a href="/login" className="rounded-[9px] bg-primary px-4 py-3 font-bold text-primary-foreground">Sign in</a></div>;
 
 export const Pill = ({ status, children }: { status?: MatchStatus | 'waiting' | 'mine'; children: ReactNode }) => <span className={`pill ${status ?? ''}`}>{children}</span>;
 

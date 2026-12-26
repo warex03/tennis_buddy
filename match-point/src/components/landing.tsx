@@ -1,5 +1,5 @@
 'use client';
-import { ArrowLeftRight, ArrowRight, Clapperboard, QrCode, RotateCcw, Scissors, SlidersHorizontal, Trophy, Undo2, WifiOff, Zap, type LucideIcon } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Clapperboard, Dumbbell, QrCode, RotateCcw, Scissors, SlidersHorizontal, Trophy, Undo2, WifiOff, Zap, type LucideIcon } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Ball, SetCell } from '@/components/app/bits';
 import { LinkForm } from '@/components/app/home';
@@ -164,6 +164,11 @@ const TOOLS: Tool[] = [
     link: { href: '#match-point', label: 'See how it works' },
   },
   {
+    name: 'Workouts', icon: Dumbbell, status: 'Ready to use', ready: true, title: 'Get strong and quick for tennis',
+    text: 'Follow ready-made workouts, see every exercise in 3D, and train to a timer at match pace. Sign in to tick them off and make your own.',
+    link: { href: '/workouts', label: 'Open Workouts' },
+  },
+  {
     name: 'Short Balls', icon: Clapperboard, status: 'Runs on your computer', title: 'Highlight reels from court videos',
     text: 'Put in a long video of your session. It finds the rallies, cuts the waiting, and gives you short reels to post.',
     link: { href: '#short-balls', label: 'See how it works' },
@@ -267,7 +272,7 @@ export function Landing() {
         <nav className="flex items-center gap-1 sm:gap-3" aria-label="Primary">
           <a href="#tools" className="hidden rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground sm:block">Tools</a>
           {/* Plain links so precached pages open instantly even in Flight Mode */}
-          {!organizer && <a href="/login" className="rounded-lg px-3 py-2 text-sm font-semibold whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground">Sign in</a>}
+          <a href={organizer ? '/dashboard' : '/login'} className="rounded-lg px-3 py-2 text-sm font-semibold whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground">{organizer ? 'Dashboard' : 'Sign in'}</a>
           <a href="/tournaments" className="hidden min-h-10 items-center gap-1.5 rounded-[9px] bg-primary px-3.5 py-2 text-sm font-bold text-primary-foreground min-[420px]:inline-flex">
             {me ? 'Your tournaments' : 'Open Match Point'}
           </a>
@@ -278,7 +283,7 @@ export function Landing() {
         <section className="mt-8 max-w-3xl lg:mt-16">
           <h1 className="text-[clamp(38px,7vw,68px)] leading-none font-extrabold tracking-tight text-balance">Your all-in-one tennis assistant</h1>
           <p className="mt-5 max-w-2xl text-[17px] leading-relaxed text-muted-foreground sm:text-lg">
-            Run your club’s tournaments and score them live from any phone. Turn long court videos into short reels. Tennis Buddy takes care of the work around your tennis, so you can play more of it.
+            Run your club’s tournaments and score them live from any phone. Follow workouts made for tennis. Turn long court videos into short reels. Tennis Buddy takes care of the work around your tennis, so you can play more of it.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
             <a href="/tournaments" className={MAIN_LINK}>{me ? 'Go to your tournaments' : 'Open Match Point'}<ArrowRight className="size-4" /></a>
@@ -287,7 +292,7 @@ export function Landing() {
         </section>
 
         <section id="tools" className="mt-12 scroll-mt-6 lg:mt-16" aria-label="Tools">
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2">
             {TOOLS.map(({ name, icon: Icon, status, ready, title, text, link }) => (
               <article key={name} className={`flex flex-col rounded-2xl border p-5 sm:p-6 ${ready ? 'border-2 border-primary' : ''}`}>
                 <div className="flex items-center justify-between gap-3">
@@ -378,7 +383,8 @@ export function Landing() {
           <span className="inline-flex items-center gap-2 font-semibold text-foreground"><Brand className="size-4" />Tennis Buddy</span>
           <div className="flex items-center gap-5">
             <a className="link" href="/tournaments">Match Point</a>
-            <a className="link" href="/login">Organizer sign in</a>
+            <a className="link" href="/workouts">Workouts</a>
+            <a className="link" href={organizer ? '/dashboard' : '/login'}>{organizer ? 'Dashboard' : 'Sign in'}</a>
           </div>
         </div>
       </footer>

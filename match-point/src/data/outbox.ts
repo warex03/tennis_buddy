@@ -8,7 +8,7 @@ import { ROOT_LANE } from './lanes';
 import { applyOp, at, coalesce, idsOf, lagOf, laneOf, tournamentOf, type Op, type Who } from './ops';
 import { perform, type Answer } from './remote';
 import { refreshTournament } from './snapshot';
-import { putClubMember, putMatch, putTournament, putTournamentMember, readDocs, writeDiff } from './store';
+import { putClubMember, putMatch, putTournament, putTournamentMember, readDocs, readWorkoutDocs, writeDiff } from './store';
 import { configured } from './supabase';
 import type { DocMap } from './sync';
 
@@ -115,7 +115,7 @@ async function settle(item: OutboxItem, answer: Answer): Promise<void> {
 }
 
 async function applyToServerCopy(op: Op): Promise<void> {
-  const tid = tournamentOf(op), before: DocMap = tid ? await readDocs(tid) : {};
+  const tid = tournamentOf(op), before: DocMap = tid ? await readDocs(tid) : 'user' in op ? await readWorkoutDocs() : {};
   if ('id' in op && op.type.endsWith('_club')) { const c = await db.clubs.get(op.id); if (c) before[at.club(op.id)] = c }
   if (op.type === 'create_club') await putClubMember({ club_id: op.id, user_id: op.owner, role: 'super_admin', created_at: new Date(op.at).toISOString() });
   if (op.type === 'create_tournament' && !op.row.club_id) await putTournamentMember({ tournament_id: op.row.id, user_id: op.row.owner_id, role: 'super_admin', created_at: new Date(op.at).toISOString() });
@@ -129,6 +129,7 @@ async function drop(item: OutboxItem, code: string): Promise<void> {
     for (const i of await db.outbox.orderBy('seq').toArray()) if (i.seq! > item.seq! && i.refs.some(r => lost.has(r))) { i.owns.forEach(o => lost.add(o)); await db.outbox.delete(i.seq!) }
   });
   const tid = tournamentOf(item.op); if (tid) void refreshTournament(tid).catch(() => undefined);
+  if ('user' in item.op && item.op.user !== who().uid) return; // left by the last person on this device: nothing to tell this one
   refusedFns.forEach(f => f({ op: item.op, refs: item.refs, code, text: say(code) }));
 }
 

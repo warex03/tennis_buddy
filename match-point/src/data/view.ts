@@ -142,7 +142,7 @@ export interface HomeClub { club: ClubRow; role: Role | null; tournaments: Tourn
 export interface HomeView { clubs: HomeClub[]; standalone: TournamentRow[]; /** Opened from a public link, without being a member. */ shared: TournamentRow[]; loaded: boolean }
 
 /** Active tournaments first, then finished ones; newest first in both. */
-const newest = (a: TournamentRow, b: TournamentRow) => Number(!!a.finished_at) - Number(!!b.finished_at) || (b.finished_at ?? b.created_at).localeCompare(a.finished_at ?? a.created_at);
+export const newest = (a: TournamentRow, b: TournamentRow) => Number(!!a.finished_at) - Number(!!b.finished_at) || (b.finished_at ?? b.created_at).localeCompare(a.finished_at ?? a.created_at);
 
 export async function loadHome(uid: string | null): Promise<HomeView> {
   const d: DocMap = {};

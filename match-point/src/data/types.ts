@@ -1,6 +1,7 @@
 import type { Format, Pair, SetScore, Side } from '@/domain/scoring';
 import type { Kind, Level } from '@/domain/matchmaking';
 import type { MatchStatus, Outcome } from '@/domain/tournament';
+import type { WorkoutFields, WorkoutSettings } from '@/domain/workouts';
 
 // Rows as kept on this device. They mirror 0001_init.sql, with two differences that make every source
 // (REST snapshot, RPC answer, Broadcast) comparable:
@@ -40,6 +41,10 @@ export interface LinkedHistory {
   matches: { id: string; position: number; round: number | null; a: string[]; b: string[]; outcome: Outcome; winner: Side | null; sets: SetScore[]; finished_at: string; tournament: string | null; club: string | null }[];
 }
 export interface LinkedRow extends LinkedHistory { scope: string }
+// Workouts (0005_workouts.sql). Only ever the rows of whoever is signed in here
+export interface WorkoutRow extends WorkoutFields { user_id: string }
+export interface TickRow { user_id: string; day: string; workout: string; exercise: string }
+export interface WorkoutSettingsRow extends WorkoutSettings { user_id: string }
 export type EditAction = 'walkover' | 'early_end' | 'manual_result' | 'edit_result' | 'reopen' | 'reset';
 export interface EditState { status: MatchStatus; outcome: Outcome | null; winner: Side | null; sets: SetScore[]; points_len?: number; edited?: boolean }
 export interface MatchEditRow {

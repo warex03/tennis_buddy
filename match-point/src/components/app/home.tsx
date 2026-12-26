@@ -10,8 +10,7 @@ import { configured } from '@/data/supabase';
 import type { TournamentRow } from '@/data/types';
 import type { HomeView } from '@/data/view';
 import { go, openSheet } from '@/lib/ui';
-import { Ball, Pill } from './bits';
-import { Waiting } from './tournament';
+import { Ball, Pill, SignInAgain, Waiting } from './bits';
 
 export function HomePage({ home, waiting }: { home: HomeView | undefined; waiting: number }) {
   const { me, expired } = auth.use(), organizer = !!me && !me.anonymous;
@@ -31,7 +30,7 @@ export function HomePage({ home, waiting }: { home: HomeView | undefined; waitin
       </header>
 
       {!configured && <p className="hint mt-3">The app isn’t connected to a server yet. Set the two Supabase values described in match-point/README.md, then build it again.</p>}
-      {configured && expired && <div className="mt-2 mb-2.5 flex items-center justify-between gap-3 rounded-[10px] bg-muted py-2 pr-2 pl-3.5 text-[15px] leading-tight"><span>Sign in again to send and receive changes.</span><a href="/login" className="rounded-[9px] bg-primary px-4 py-3 font-bold text-primary-foreground">Sign in</a></div>}
+      {configured && expired && <SignInAgain />}
       {waiting > 0 && <Waiting n={waiting} />}
 
       {configured && !me && (

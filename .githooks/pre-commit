@@ -1,0 +1,33 @@
+#!/bin/sh
+# Type checks and lints match-point before a commit that changes it. `npm install` in match-point turns this on: its
+# "prepare" script points git at this folder. Other tools of the repo can add their own checks below.
+#
+# It looks at the files as they are in the folder, not at the staged versions. So with only part of a file staged, or a
+# new file that wasn't added, the commit can differ from what was checked.
+
+root=$(git rev-parse --show-toplevel) || exit 1
+# With the index git gives to this hook, so `git commit -a` and `git commit <file>` count too. Documents need no check
+git diff --cached --quiet -- "$root/match-point" ':(top,exclude)*.md' && exit 0
+
+stop() { printf '\nCommit stopped. %s\n' "$1" >&2; exit 1; }
+skip='or skip the checks this once with: git commit --no-verify'
+
+cd "$root/match-point" || exit 1
+command -v npm >/dev/null 2>&1 || stop "npm wasn't found, so match-point can't be checked. Commit from a terminal where npm works, $skip"
+[ -d node_modules ] || stop "match-point can't be checked yet. Run \"npm install\" in match-point first, $skip"
+
+# git tells hooks which repo and index to use. The tools started here have to look for themselves
+unset $(git rev-parse --local-env-vars)
+
+out=$(mktemp -d) || exit 1
+trap 'rm -rf "$out"' EXIT
+trap 'kill $types $lint 2>/dev/null; exit 130' HUP INT TERM
+
+echo 'match-point: checking types and lint…' >&2
+npm run -s typecheck >"$out/types" 2>&1 & types=$!
+npm run -s lint >"$out/lint" 2>&1 & lint=$!
+
+failed=
+wait $types || { failed=1; printf '\nThe type check found a problem (npm run typecheck):\n' >&2; cat "$out/types" >&2; }
+wait $lint || { failed=1; printf '\nLint found a problem (npm run lint):\n' >&2; cat "$out/lint" >&2; }
+[ -z "$failed" ] || stop "Fix what is listed above and commit again, $skip"

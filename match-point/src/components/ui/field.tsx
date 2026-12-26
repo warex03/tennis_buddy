@@ -33,13 +33,13 @@ export function Segmented<T extends string | number>({ label, options, value, on
   );
 }
 
-export function Stepper({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
-  const b = 'h-11 w-11 shrink-0 text-[23px] leading-none disabled:opacity-45';
+export function Stepper({ label, value, min, max, onChange, step = 1, unit = '' }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void; step?: number; unit?: string }) {
+  const b = 'h-11 w-11 shrink-0 text-[23px] leading-none disabled:opacity-45', by = step === 1 ? 'one' : step;
   return (
     <div className="flex items-center justify-between rounded-[9px] border-[1.5px]">
-      <button type="button" className={b} disabled={value <= min} onClick={() => onChange(value - 1)} aria-label={`${label}, one less`}>−</button>
-      <output className="num text-[28px] leading-none font-extrabold">{value}</output>
-      <button type="button" className={b} disabled={value >= max} onClick={() => onChange(value + 1)} aria-label={`${label}, one more`}>+</button>
+      <button type="button" className={b} disabled={value <= min} onClick={() => onChange(Math.max(min, value - step))} aria-label={`${label}, ${by} less`}>−</button>
+      <output className="num text-[28px] leading-none font-extrabold">{value}{unit}</output>
+      <button type="button" className={b} disabled={value >= max} onClick={() => onChange(Math.min(max, value + step))} aria-label={`${label}, ${by} more`}>+</button>
     </div>
   );
 }

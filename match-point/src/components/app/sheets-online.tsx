@@ -6,8 +6,7 @@ import { Button } from '@/components/ui/button';
 import { SheetDialog } from '@/components/ui/dialog';
 import { Field, Input, Segmented, Select } from '@/components/ui/field';
 import { addMember, listMembers, openShared, removeMember, setRole, type Member, type MemberScope } from '@/data/account';
-import { auth, signOut } from '@/data/auth';
-import { db } from '@/data/db';
+import { auth } from '@/data/auth';
 import { explain } from '@/data/errors';
 import { emailSchema } from '@/data/schemas';
 import type { ClubRow, Role } from '@/data/types';
@@ -15,7 +14,9 @@ import type { HomeClub, TournamentView } from '@/data/view';
 import type { Kind } from '@/domain/matchmaking';
 import { createClub, createTournament, deleteClub, patchTournament, renameClub } from '@/lib/actions';
 import { closeSheet, go, openSheet, toast, useAdminOn, useSure } from '@/lib/ui';
+import { ROLE } from './bits';
 import { LinkForm } from './home';
+import { SignOutButton } from './sign-out';
 
 // ---------- New club, new tournament ----------
 
@@ -66,21 +67,16 @@ export function ClubSheet({ c }: { c: HomeClub }) {
 export const LinkSheet = () => <SheetDialog title="Open a tournament" onClose={closeSheet}><LinkForm onOpen={async slug => { const tid = await openShared(slug); closeSheet(); go({ view: 'list', tid }) }} /></SheetDialog>;
 
 export function AccountSheet() {
-  const me = auth.use().me, [armed, sure] = useSure(), [busy, setBusy] = useState(false); if (!me) return null;
-  const out = async () => {
-    if (await db.offline_copies.count()) { toast('A tournament is in Offline mode here. Turn that off first, so its changes are sent.'); return }
-    const n = await db.outbox.count();
-    const go_ = async () => { setBusy(true); await signOut(); closeSheet(); go({ view: 'home' }) };
-    if (n) sure('lose', () => void go_()); else await go_();
-  };
+  const me = auth.use().me; if (!me) return null;
   return (
     <SheetDialog title="Your account" onClose={closeSheet}>
       <p className="[overflow-wrap:anywhere]">{me.anonymous ? 'You’re scoring without an account.' : <>Signed in as <b>{me.email ?? 'an organizer'}</b></>}</p>
-      {me.anonymous && <a href="/login" className="inline-flex min-h-[46px] items-center justify-center rounded-[9px] bg-primary px-4 font-bold text-primary-foreground">Sign in as an organizer</a>}
-      <Button variant={armed ? 'destructive' : 'default'} disabled={busy} onClick={() => void out()}>{armed ? 'Some changes aren’t sent yet. Tap again to lose them' : me.anonymous ? 'Leave on this device' : 'Sign out'}</Button>
+      {me.anonymous ? <a href="/login" className={MAIN_LINK}>Sign in as an organizer</a> : <a href="/dashboard" className={MAIN_LINK}>Go to your dashboard</a>}
+      <SignOutButton onDone={() => { closeSheet(); go({ view: 'home' }) }} />
     </SheetDialog>
   );
 }
+const MAIN_LINK = 'inline-flex min-h-[46px] items-center justify-center rounded-[9px] bg-primary px-4 font-bold text-primary-foreground';
 
 // ---------- QR code ----------
 
@@ -113,7 +109,6 @@ export function ShareSheet({ v }: { v: TournamentView }) {
 
 // ---------- Members ----------
 
-const ROLE: Record<Role, string> = { super_admin: 'Owner', admin: 'Admin', scorer: 'Scorer' };
 export function MembersSheet({ club, tid }: MemberScope) {
   const me = auth.use().me, [list, setList] = useState<Member[] | null>(null), [error, setError] = useState(''), [email, setEmail] = useState(''), [role, setNewRole] = useState<Role>('admin'), [busy, setBusy] = useState(false), [armed, sure] = useSure();
   const load = useCallback(() => listMembers({ club, tid }).then(x => { setList(x); setError('') }, e => setError(explain(e))), [club, tid]);

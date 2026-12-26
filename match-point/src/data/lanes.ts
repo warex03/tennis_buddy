@@ -3,3 +3,5 @@
  * hold back everything queued after them, because any tournament may depend on them.
  */
 export const ROOT_LANE = 'root';
+/** Changes to someone's own workouts. No tournament depends on them. */
+export const WORKOUT_LANE = 'workouts';

@@ -4,7 +4,7 @@ import type { Table } from 'dexie';
 import { db } from './db';
 import { at } from './ops';
 import type { DocMap } from './sync';
-import type { ClubMemberRow, ClubRow, EntryRow, MatchRow, PlayerRow, TournamentMemberRow, TournamentRow } from './types';
+import type { ClubMemberRow, ClubRow, EntryRow, MatchRow, PlayerRow, TickRow, TournamentMemberRow, TournamentRow, WorkoutRow, WorkoutSettingsRow } from './types';
 
 let clock = 0; const touched = new Map<string, number>();
 /** Call before fetching a snapshot; rows changed after this moment win over the snapshot. */
@@ -76,6 +76,15 @@ export function toDocs(t: TournamentRow | undefined, entries: EntryRow[], matche
   return d;
 }
 
+/** The workouts of whoever is signed in here, their ticks and their settings, as the same kind of documents. */
+export async function readWorkoutDocs(): Promise<DocMap> {
+  const [workouts, ticks, settings] = await Promise.all([db.workouts.toArray(), db.workout_ticks.toArray(), db.workout_settings.toArray()]), d: DocMap = {};
+  for (const w of workouts) d[at.workout(w.id)] = w;
+  for (const t of ticks) d[at.tick(t.day, t.workout, t.exercise)] = t;
+  for (const s of settings) d[at.workoutSettings(s.user_id)] = s;
+  return d;
+}
+
 /** Writes the difference between two versions of the same documents to the server copy. */
 export async function writeDiff(before: DocMap, after: DocMap): Promise<void> {
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
@@ -86,5 +95,8 @@ export async function writeDiff(before: DocMap, after: DocMap): Promise<void> {
     else if (table === 'tournament_players') { const [t, p] = id.split(':'); await (doc ? putEntry(doc as EntryRow) : dropEntry(t, p)) }
     else if (table === 'tournaments') await (doc ? putTournament(doc as TournamentRow) : dropTournament(id));
     else if (table === 'clubs') { touch(k); await (doc ? db.clubs.put(doc as ClubRow) : db.clubs.delete(id)) }
+    else if (table === 'workouts') { touch(k); await (doc ? db.workouts.put(doc as WorkoutRow) : db.workouts.delete(id)) }
+    else if (table === 'workout_ticks') { touch(k); await (doc ? db.workout_ticks.put(doc as TickRow) : db.workout_ticks.delete(id.split('/') as [string, string, string])) }
+    else if (table === 'workout_settings') { touch(k); await (doc ? db.workout_settings.put(doc as WorkoutSettingsRow) : db.workout_settings.delete(id)) }
   }
 }

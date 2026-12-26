@@ -3,7 +3,7 @@ import { db } from './db';
 import { deviceId } from './device';
 import { Refused, ask } from './errors';
 import type { Op } from './ops';
-import { lineupRowSchema, pointsSchema, readMatch, readTournament } from './schemas';
+import { lineupRowSchema, pointsSchema, readMatch, readTournament, workoutSchema, workoutSettingsSchema } from './schemas';
 import { patience, sb } from './supabase';
 import type { MatchRow, TournamentRow } from './types';
 
@@ -33,6 +33,7 @@ async function update(table: string, id: string, patch: Raw): Promise<Raw> {
 export const READY = { status: 'ready', outcome: null, winner: null, format: null, first_side: null, server_order: [0, 0], swapped: false, points: '', sets: [], device_id: null, scorer_id: null, edited: false, edited_by: null, edited_at: null, finished_at: null };
 
 export async function perform(op: Op, uid: string): Promise<Answer> {
+  if ('user' in op && op.user !== uid) throw new Refused('not_allowed'); // made by the person who was signed in here before
   const iso = (t: number) => new Date(t).toISOString(), dev = deviceId();
   switch (op.type) {
     case 'create_club': await insert('clubs', { id: op.id, slug: op.slug, name: op.name }); return {};
@@ -75,6 +76,14 @@ export async function perform(op: Op, uid: string): Promise<Answer> {
       edited: op.outcome === 'played', edited_by: uid, edited_at: iso(op.at), finished_at: iso(op.finished_at), rev: await revFor(op.mid, op.rev),
     }))] };
     case 'reset_match': return { matches: [readMatch(await update('matches', op.mid, { ...READY, rev: await revFor(op.mid, op.rev) }))] };
+
+    case 'save_workout': await ask(sb().from('workouts').upsert({ user_id: uid, ...workoutSchema.parse(op.row) }, { onConflict: 'user_id,id' }).abortSignal(patience())); return {};
+    case 'delete_workout': await ask(sb().from('workouts').delete().eq('user_id', uid).eq('id', op.id).abortSignal(patience())); return {};
+    case 'tick': {
+      const row = { user_id: uid, day: op.day, workout: op.workout, exercise: op.exercise }, t = sb().from('workout_ticks');
+      await ask((op.done ? t.upsert(row, { onConflict: 'user_id,day,workout,exercise', ignoreDuplicates: true }) : t.delete().match(row)).abortSignal(patience())); return {};
+    }
+    case 'save_workout_settings': await ask(sb().from('workout_settings').upsert({ user_id: uid, ...workoutSettingsSchema.partial().parse(op.change) }, { onConflict: 'user_id' }).abortSignal(patience())); return {};
   }
 }
 

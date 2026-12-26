@@ -1,7 +1,8 @@
 // Everything that crosses the network is checked here: format JSON, RPC inputs, and rows coming back.
 import { z } from 'zod';
 import { DEFAULT_FORMAT, type Format } from '@/domain/scoring';
-import type { EditState, EntryRow, MatchEditRow, MatchRow, PlayerRow, TournamentRow } from './types';
+import { DEFAULT_SETTINGS, INTERVALS, LIMITS, type Intervals } from '@/domain/workouts';
+import type { EditState, EntryRow, MatchEditRow, MatchRow, PlayerRow, TickRow, TournamentRow, WorkoutRow, WorkoutSettingsRow } from './types';
 import { md5 } from './md5';
 
 export const formatSchema = z.object({
@@ -92,6 +93,23 @@ export const linkedSchema = z.object({
   })),
 });
 export const addableSchema = z.array(z.object({ id: z.string(), first_name: z.string(), last_name: z.string(), nickname: z.string(), level, clubs: z.array(z.string()) }));
+
+// ---------- Workouts ----------
+
+const workoutExercise = z.object({ id: z.string().min(1).max(80), dose: z.string().trim().max(LIMITS.dose) });
+export const workoutSchema = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,40}$/), name: z.string().trim().min(1).max(LIMITS.name), note: z.string().trim().max(LIMITS.note),
+  exercises: z.array(workoutExercise).max(LIMITS.exercises), removed: z.boolean(), created_at: z.string(),
+});
+const range = (key: keyof Intervals) => { const { min, max } = INTERVALS.find(i => i.key === key)!; return z.number().int().min(min).max(max) };
+export const workoutSettingsSchema = z.object({ figure: z.enum(['male', 'female']), work: range('work'), rest: range('rest'), points: range('points'), changeover: range('changeover'), games: range('games') });
+
+export const readWorkout = (r: Raw): WorkoutRow => ({
+  user_id: r.user_id as string, id: r.id as string, name: r.name as string, note: (r.note as string) ?? '',
+  exercises: z.array(workoutExercise).catch([]).parse(r.exercises), removed: !!r.removed, created_at: iso(r.created_at) ?? now0,
+});
+export const readTick = (r: Raw): TickRow => ({ user_id: r.user_id as string, day: r.day as string, workout: r.workout as string, exercise: r.exercise as string });
+export const readWorkoutSettings = (r: Raw): WorkoutSettingsRow => ({ user_id: r.user_id as string, ...workoutSettingsSchema.catch(DEFAULT_SETTINGS).parse(r) });
 
 // What the public endpoint of the database may return. Unknown keys are dropped on purpose.
 export const publicPayloadSchema = z.object({

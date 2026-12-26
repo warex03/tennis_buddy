@@ -8,19 +8,9 @@ import type { TournamentView } from '@/data/view';
 import { upNext } from '@/domain/match';
 import { pointList, pointText, setsText, stake, type SetScore, type Side } from '@/domain/scoring';
 import { checkIn, chooseServer, kicked, leave, picking, scoreOf, switchSides, tap, uncommitted, undo, type Picking, type Session } from '@/lib/scoring-session';
-import { openSheet } from '@/lib/ui';
+import { openSheet, useAwake } from '@/lib/ui';
 
 const buzz = (p: number | number[]) => { try { navigator.vibrate?.(p) } catch { /* not allowed here */ } };
-
-/** Keeps the screen on while a match is open. The browser drops the lock when the app is hidden, so it is asked for again. */
-function useAwake() {
-  useEffect(() => {
-    let lock: WakeLockSentinel | null = null, off = false;
-    const ask = async () => { try { if (!document.hidden && (!lock || lock.released)) { const l = await navigator.wakeLock?.request('screen'); if (off) void l?.release(); else lock = l ?? null } } catch { /* low battery, or not supported */ } };
-    void ask(); document.addEventListener('visibilitychange', ask); document.addEventListener('pointerdown', ask);
-    return () => { off = true; document.removeEventListener('visibilitychange', ask); document.removeEventListener('pointerdown', ask); void lock?.release().catch(() => undefined) };
-  }, []);
-}
 
 /** Keeps the match ours for as long as this screen is open and online. In Offline mode the server isn't asked anything. */
 function useCheckIn(s: Session, online: boolean) {

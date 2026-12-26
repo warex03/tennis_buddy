@@ -14,7 +14,7 @@ import { OUTCOMES } from '@/lib/rows';
 import { closeSheet, go, toast, useNow, useSure } from '@/lib/ui';
 import { LEVEL_NAME, LEVELS } from './setup';
 import { OtherClubs } from './sheets-links';
-import { plural } from './tournament';
+import { plural } from './bits';
 
 // ---------- Results and ratings of one player ----------
 

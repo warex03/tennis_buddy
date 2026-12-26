@@ -25,6 +25,8 @@ const nextConfig: NextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
         ],
       },
+      // 23 MB that never changes: new files go into a new folder (FILES in components/workouts/bits.tsx)
+      { source: '/exercises-3d/v1/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] },
       // The browser must always ask for a fresh worker, or an installed app can get stuck on an old build.
       { source: '/sw.js', headers: [{ key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' }] },
     ];

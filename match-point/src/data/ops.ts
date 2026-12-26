@@ -5,9 +5,10 @@ import type { LineupRow } from '@/domain/match';
 import type { Kind, Level } from '@/domain/matchmaking';
 import type { Format, Pair, SetScore, Side } from '@/domain/scoring';
 import type { Outcome } from '@/domain/tournament';
-import { ROOT_LANE } from './lanes';
+import { DEFAULT_SETTINGS, type WorkoutFields, type WorkoutSettings } from '@/domain/workouts';
+import { ROOT_LANE, WORKOUT_LANE } from './lanes';
 import type { DocMap } from './sync';
-import type { ClubRow, EntryRow, MatchRow, PlayerRow, TournamentRow } from './types';
+import type { ClubRow, EntryRow, MatchRow, PlayerRow, TickRow, TournamentRow, WorkoutRow, WorkoutSettingsRow } from './types';
 
 export type TournamentPatch = Partial<Pick<TournamentRow, 'name' | 'kind' | 'format' | 'is_public'>>;
 export interface PlayerFields { id: string; club_id: string | null; owner_id: string | null; first_name: string; last_name: string; nickname: string; level: Level | null }
@@ -42,7 +43,13 @@ export type Op =
   | { type: 'takeover_match'; tid: string; mid: string; rev: number }
   | { type: 'reopen_match'; tid: string; mid: string; points: string; format: Format; rev: number; at: number }
   | { type: 'edit_result'; tid: string; mid: string; outcome: Outcome; winner: Side | null; sets: SetScore[]; format: Format; finished_at: number; rev: number; at: number }
-  | { type: 'reset_match'; tid: string; mid: string; rev: number };
+  | { type: 'reset_match'; tid: string; mid: string; rev: number }
+  // Workouts. `user` is whose they are: if someone else signs in here before a change is sent, it must not land in their account
+  | { type: 'save_workout'; user: string; row: WorkoutFields }
+  | { type: 'delete_workout'; user: string; id: string }
+  | { type: 'tick'; user: string; day: string; workout: string; exercise: string; done: boolean }
+  /** Only what was changed, so two devices don't undo each other's settings. */
+  | { type: 'save_workout_settings'; user: string; change: Partial<WorkoutSettings> };
 
 export interface Who { /** md5 of this device's id. */ device: string; uid: string | null }
 
@@ -52,13 +59,16 @@ export const at = {
   player: (id: string) => `players/${id}`,
   entry: (t: string, p: string) => `tournament_players/${t}:${p}`,
   match: (id: string) => `matches/${id}`,
+  workout: (id: string) => `workouts/${id}`,
+  tick: (day: string, workout: string, exercise: string) => `workout_ticks/${day}/${workout}/${exercise}`,
+  workoutSettings: (user: string) => `workout_settings/${user}`,
 };
 export const docsOf = <T>(d: DocMap, table: string): T[] => Object.keys(d).filter(k => k.startsWith(table + '/')).map(k => d[k] as T);
 
 export const tournamentOf = (op: Op): string | null => 'tid' in op ? op.tid : op.type === 'create_tournament' ? op.row.id : null;
 
 const ROOT_OPS = new Set<Op['type']>(['create_club', 'update_club', 'delete_club', 'create_tournament', 'save_player', 'remove_player']);
-export const laneOf = (op: Op): string => ROOT_OPS.has(op.type) ? ROOT_LANE : (op as { tid: string }).tid;
+export const laneOf = (op: Op): string => 'user' in op ? WORKOUT_LANE : ROOT_OPS.has(op.type) ? ROOT_LANE : (op as { tid: string }).tid;
 
 /** Every id a change touches, and the ids whose later changes must go too if this one is refused. */
 export function idsOf(op: Op): { refs: string[]; owns: string[] } {
@@ -73,6 +83,9 @@ export function idsOf(op: Op): { refs: string[]; owns: string[] } {
     case 'create_round': case 'create_round_robin': { const m = op.matches.map(x => x.id); return { refs: [op.tid, ...m, ...op.matches.flatMap(lineupPlayers)], owns: m } }
     case 'save_lineup': return { refs: [op.tid, ...op.upserts.map(x => x.id), ...op.deletes, ...op.upserts.flatMap(lineupPlayers)], owns: op.upserts.map(x => x.id) };
     case 'update_tournament': case 'finish_tournament': case 'delete_tournament': return { refs: [op.tid], owns: [] };
+    case 'save_workout': return { refs: [op.row.id], owns: [] };
+    case 'delete_workout': return { refs: [op.id], owns: [] };
+    case 'tick': case 'save_workout_settings': return { refs: [], owns: [] };
     default: return { refs: [op.tid, op.mid], owns: [op.mid] };
   }
 }
@@ -86,10 +99,14 @@ export function coalesce(prev: Op, next: Op): Op | null {
     const ids = new Set(next.entries.map(e => e.player_id));
     return { ...next, entries: [...prev.entries.filter(e => !ids.has(e.player_id)), ...next.entries] };
   }
+  if ('user' in prev && 'user' in next && prev.user !== next.user) return null;
+  if (prev.type === 'save_workout' && next.type === 'save_workout' && prev.row.id === next.row.id) return next;
+  if (prev.type === 'save_workout_settings' && next.type === 'save_workout_settings') return { ...next, change: { ...prev.change, ...next.change } };
+  if (prev.type === 'tick' && next.type === 'tick' && prev.day === next.day && prev.workout === next.workout && prev.exercise === next.exercise) return next;
   return null;
 }
 /** How long a change may wait for another one to merge with. */
-export const lagOf = (op: Op): number => op.type === 'save_score' ? (op.winner == null ? 350 : 0) : op.type === 'update_tournament' ? 350 : 0;
+export const lagOf = (op: Op): number => op.type === 'save_score' ? (op.winner == null ? 350 : 0) : op.type === 'update_tournament' ? 350 : op.type === 'save_workout_settings' ? 800 : 0;
 
 const iso = (t: number) => new Date(t).toISOString();
 
@@ -158,5 +175,14 @@ export function applyOp(d: DocMap, op: Op, who: Who): void {
     case 'edit_result':
       patch({ status: 'done', outcome: op.outcome, winner: op.winner, sets: op.sets, format: op.format, device_id: null, edited: op.outcome === 'played', edited_by: who.uid, edited_at: iso(op.at), finished_at: iso(op.finished_at), rev: rev(op.rev) }); break;
     case 'reset_match': patch({ ...fresh, status: 'ready', rev: rev(op.rev) }); break;
+
+    case 'save_workout': d[at.workout(op.row.id)] = { user_id: op.user, ...op.row } satisfies WorkoutRow; break;
+    case 'delete_workout': delete d[at.workout(op.id)]; break;
+    case 'tick': {
+      const k = at.tick(op.day, op.workout, op.exercise);
+      if (op.done) d[k] = { user_id: op.user, day: op.day, workout: op.workout, exercise: op.exercise } satisfies TickRow; else delete d[k];
+      break;
+    }
+    case 'save_workout_settings': { const k = at.workoutSettings(op.user); d[k] = { ...DEFAULT_SETTINGS, ...d[k], ...op.change, user_id: op.user } satisfies WorkoutSettingsRow; break }
   }
 }

@@ -1,11 +1,11 @@
 import Dexie, { type Table } from 'dexie';
-import type { ClubMemberRow, ClubRow, EntryRow, LinkedRow, MatchEditRow, MatchRow, PlayerRow, TournamentMemberRow, TournamentRow } from './types';
+import type { ClubMemberRow, ClubRow, EntryRow, LinkedRow, MatchEditRow, MatchRow, PlayerRow, TickRow, TournamentMemberRow, TournamentRow, WorkoutRow, WorkoutSettingsRow } from './types';
 import type { Op } from './ops';
 import type { DocMap } from './sync';
 
 export interface OutboxItem {
   seq?: number;
-  /** A tournament id, or ROOT_LANE for clubs, players and new tournaments. */
+  /** A tournament id, ROOT_LANE for clubs, players and new tournaments, or WORKOUT_LANE. */
   lane: string;
   op: Op;
   /** Every id the change touches. */
@@ -42,6 +42,9 @@ class MatchPointDB extends Dexie {
   /** Results of this club's players in other clubs, one row per club or organizer (see scopeOf). */
   linked!: Table<LinkedRow, string>;
   shared!: Table<SharedRow, string>;
+  workouts!: Table<WorkoutRow, string>;
+  workout_ticks!: Table<TickRow, [string, string, string]>;
+  workout_settings!: Table<WorkoutSettingsRow, string>;
   outbox!: Table<OutboxItem, number>;
   offline_copies!: Table<OfflineCopy, string>;
   /** Small facts about the store itself, such as which tournaments have been loaded once. */
@@ -64,8 +67,9 @@ class MatchPointDB extends Dexie {
     });
     this.version(2).stores({ linked: 'scope' });
     this.version(3).stores({ shared: 'tournament_id' });
+    this.version(4).stores({ workouts: 'id', workout_ticks: '[day+workout+exercise]', workout_settings: 'user_id' });
   }
 }
 
 export const db = new MatchPointDB();
-export const serverTables = () => [db.clubs, db.club_members, db.tournaments, db.tournament_members, db.players, db.tournament_players, db.matches, db.match_edits, db.linked, db.shared, db.meta];
+export const serverTables = () => [db.clubs, db.club_members, db.tournaments, db.tournament_members, db.players, db.tournament_players, db.matches, db.match_edits, db.linked, db.shared, db.workouts, db.workout_ticks, db.workout_settings, db.meta];

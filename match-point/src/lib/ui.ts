@@ -58,7 +58,10 @@ export type Sheet =
   | { type: 'clash'; list: Clash[]; leave: boolean }
   | { type: 'newClub' | 'link' | 'account' }
   | { type: 'newTournament'; club: string | null }
-  | { type: 'club'; id: string };
+  | { type: 'club'; id: string }
+  /** On /workouts. `list` is what Back and Next go through, `workout` the one it was opened from. */
+  | { type: 'exercise'; id: string; list: string[]; workout: string | null }
+  | { type: 'editWorkout'; id: string | null };
 export const sheet = createStore<Sheet | null>(null);
 
 export const openSheet = (s: Sheet): void => {
@@ -101,6 +104,17 @@ export function useNow(ms: number): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t) }, [ms]);
   return now;
+}
+
+/** Keeps the screen on while `on`: during a match, or while the interval timer runs. The browser drops the lock when the app is hidden, so it is asked for again. */
+export function useAwake(on = true): void {
+  useEffect(() => {
+    if (!on) return;
+    let lock: WakeLockSentinel | null = null, off = false;
+    const ask = async () => { try { if (!document.hidden && (!lock || lock.released)) { const l = await navigator.wakeLock?.request('screen'); if (off) void l?.release(); else lock = l ?? null } } catch { /* low battery, or not supported */ } };
+    void ask(); document.addEventListener('visibilitychange', ask); document.addEventListener('pointerdown', ask);
+    return () => { off = true; document.removeEventListener('visibilitychange', ask); document.removeEventListener('pointerdown', ask); void lock?.release().catch(() => undefined) };
+  }, [on]);
 }
 
 /** Asks for a second tap within 4 seconds before something that can't be taken back. */

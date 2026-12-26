@@ -12,9 +12,7 @@ import { enter, pick } from '@/lib/scoring-session';
 import { deviceHash } from '@/data/device';
 import { finishTournament, LOCKED } from '@/lib/actions';
 import { go, openSheet, toast, useSure } from '@/lib/ui';
-import { RowCells } from './bits';
-
-export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+import { RowCells, Waiting, plural } from './bits';
 
 /** Sync from the tournament page or from Setup; a clash opens the picker. */
 export async function runSync(tid: string, choice: Parameters<typeof syncOffline>[1] = {}, leave = false): Promise<void> {
@@ -160,5 +158,3 @@ export function TournamentPage({ v, admin, waiting }: { v: TournamentView; admin
     </main>
   );
 }
-
-export const Waiting = ({ n }: { n: number }) => <p className="hint mb-2.5" role="status">Waiting for a connection. {plural(n, 'change is', 'changes are')} saved on this device.</p>;

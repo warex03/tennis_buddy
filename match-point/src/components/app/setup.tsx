@@ -11,8 +11,8 @@ import type { Kind } from '@/domain/matchmaking';
 import { PRESETS, type Format } from '@/domain/scoring';
 import { createRoundRobin, deleteTournament, enterPlayers, leaveTournament, LOCKED, patchTournament, setAway } from '@/lib/actions';
 import { go, openSheet, setAdminOn, toast, useSure } from '@/lib/ui';
-import { Pill } from './bits';
-import { plural, runSync } from './tournament';
+import { Pill, plural } from './bits';
+import { runSync } from './tournament';
 
 export const LEVELS = [['newbie', 'Newbie'], ['beginner', 'Beginner'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']] as const;
 export const LEVEL_NAME: Record<string, string> = Object.fromEntries(LEVELS);
