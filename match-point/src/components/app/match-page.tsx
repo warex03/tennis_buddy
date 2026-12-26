@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { isBeingScored } from '@/data/remote';
 import { refreshEdits } from '@/data/snapshot';
 import type { EditAction, EditState, MatchEditRow, Role } from '@/data/types';
 import { fullName, useEdits, type TournamentView } from '@/data/view';
@@ -51,7 +52,7 @@ export function MatchPage({ v, m, admin }: { v: TournamentView; m: Match; admin:
 
       {(m.status === 'done' && (m.type !== 'played' || edited)) && <p className="mt-3.5 flex items-center gap-2.5">{m.type !== 'played' && <Pill status={m.status}>{statusText(m)}</Pill>}{edited && <Pill>Edited</Pill>}</p>}
       {m.status === 'ready' && (
-        v.role && !v.t.finished_at
+        v.canScore
           ? busy
             ? <p className="hint mt-3.5">{v.names.list([busy])[0]} is still playing in another match.</p>
             : (
@@ -64,18 +65,40 @@ export function MatchPage({ v, m, admin }: { v: TournamentView; m: Match; admin:
       )}
 
       {live && mine && <Button variant="primary" className="mt-[18px] w-full" onClick={() => enter(v.t.id, m, v.t.format)}>Keep scoring</Button>}
-      {live && !mine && admin && <TakeOver v={v} m={m} />}
+      {live && !mine && v.canScore && <CarryOn v={v} m={m} admin={admin} />}
       {v.role && edits.length > 0 && <EditHistory v={v} m={m} edits={edits} />}
     </main>
   );
 }
 
-function TakeOver({ v, m }: { v: TournamentView; m: Match }) {
-  const [busy, setBusy] = useState(false);
+/** Is the device that holds this match still scoring? null while we don't know. */
+function useBeingScored(m: Match, online: boolean): boolean | null {
+  const [seen, setSeen] = useState<{ holder: string | null; now: boolean } | null>(null), { id, holder } = m;
+  useEffect(() => {
+    if (!online) return; let off = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      clearTimeout(timer); if (off || document.hidden) return;
+      isBeingScored(id).then(now => { if (!off) setSeen({ holder, now }) }, () => { if (!off) setSeen(null) }).finally(() => { clearTimeout(timer); if (!off) timer = setTimeout(look, 10_000) });
+    };
+    look(); document.addEventListener('visibilitychange', look);
+    return () => { off = true; clearTimeout(timer); document.removeEventListener('visibilitychange', look) };
+  }, [id, holder, online]);
+  return seen && seen.holder === holder ? seen.now : null;
+}
+
+/** Another device holds this match. Once that device has gone quiet anyone can carry on; an admin doesn't have to wait. */
+function CarryOn({ v, m, admin }: { v: TournamentView; m: Match; admin: boolean }) {
+  const [busy, setBusy] = useState(false), scored = useBeingScored(m, !v.offline), free = scored === false;
+  const run = async () => { setBusy(true); await takeOver(v, m); setBusy(false) };
   return (
     <div className="mt-[18px] grid gap-2.5">
-      <Button variant="primary" disabled={busy} onClick={async () => { setBusy(true); await takeOver(v, m); setBusy(false) }}>{busy ? 'Taking over…' : 'Take over scoring'}</Button>
-      <p className="hint">Another device is scoring this match. Taking over stops it there and keeps the score.</p>
+      {(free || admin) && <Button variant="primary" disabled={busy} onClick={() => void run()}>{busy ? 'One moment…' : free ? 'Carry on scoring' : 'Take over scoring'}</Button>}
+      <p className="hint">
+        {free ? 'Nobody is scoring this match right now. Check the score with the players before you carry on.'
+          : admin ? 'Another device is scoring this match. Taking over stops it there and keeps the score.'
+          : scored ? 'Someone is scoring this match right now. If they stop, you can carry on from here.'
+          : 'Another device has this match.'}
+      </p>
     </div>
   );
 }
@@ -98,7 +121,7 @@ function EditHistory({ v, m, edits }: { v: TournamentView; m: Match; edits: Matc
       <ul className="hist mt-1">
         {edits.map(e => {
           const before = describe(e.prev_state, side);
-          return <li key={e.id}><span>{ACTION[e.action]}<small>{before && e.action !== 'walkover' ? `${before} → ` : ''}{describe(e.new_state, side)}</small></span><small className="shrink-0 text-right">{e.actor_role ? WHO[e.actor_role] : 'Someone'}<br />{when(e.created_at)}</small></li>;
+          return <li key={e.id}><span>{ACTION[e.action]}<small>{before && e.action !== 'walkover' ? `${before} → ` : ''}{describe(e.new_state, side)}</small></span><small className="shrink-0 text-right">{e.actor_role ? WHO[e.actor_role] : 'Someone with the link'}<br />{when(e.created_at)}</small></li>;
         })}
       </ul>
     </section>

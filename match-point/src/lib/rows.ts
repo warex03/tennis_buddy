@@ -23,6 +23,8 @@ export interface RowView {
   waiting?: boolean;
   /** Ongoing match held by this device (never set on public views). */
   mine?: boolean;
+  /** Someone is scoring it right now, so a visitor can only watch (only set on public views). */
+  taken?: boolean;
 }
 
 export interface RoundGroup {

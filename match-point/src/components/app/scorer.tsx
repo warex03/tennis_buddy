@@ -7,7 +7,7 @@ import { deviceHash } from '@/data/device';
 import type { TournamentView } from '@/data/view';
 import { upNext } from '@/domain/match';
 import { pointList, pointText, setsText, stake, type SetScore, type Side } from '@/domain/scoring';
-import { chooseServer, kicked, leave, picking, scoreOf, switchSides, tap, uncommitted, undo, type Picking, type Session } from '@/lib/scoring-session';
+import { checkIn, chooseServer, kicked, leave, picking, scoreOf, switchSides, tap, uncommitted, undo, type Picking, type Session } from '@/lib/scoring-session';
 import { openSheet } from '@/lib/ui';
 
 const buzz = (p: number | number[]) => { try { navigator.vibrate?.(p) } catch { /* not allowed here */ } };
@@ -22,8 +22,18 @@ function useAwake() {
   }, []);
 }
 
+/** Keeps the match ours for as long as this screen is open and online. In Offline mode the server isn't asked anything. */
+function useCheckIn(s: Session, online: boolean) {
+  const { tid, id } = s;
+  useEffect(() => {
+    if (!online) return; const now = () => void checkIn(tid, id).catch(() => undefined), t = setInterval(now, 15_000);
+    now(); document.addEventListener('visibilitychange', now); addEventListener('online', now);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', now); removeEventListener('online', now) };
+  }, [tid, id, online]);
+}
+
 export function Scorer({ s, v, unsent }: { s: Session; v: TournamentView; unsent: boolean }) {
-  useAwake();
+  useAwake(); useCheckIn(s, !v.offline);
   const r = scoreOf(s), names = v.names.duo(s), order: Side[] = s.swap ? [1, 0] : [0, 1], two = s.a.length > 1;
   // Doubles: partners alternate their team's service games
   const partner = two ? (s.so[r.server] + Math.floor(r.turn / 2)) % 2 : 0;

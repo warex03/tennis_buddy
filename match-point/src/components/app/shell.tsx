@@ -9,7 +9,8 @@ import { follow } from '@/data/realtime';
 import { refreshHistory, refreshHome } from '@/data/snapshot';
 import { useHome, useTournament, useWaiting, type TournamentView } from '@/data/view';
 import { onRefusal, picking, resume, session } from '@/lib/scoring-session';
-import { closeSheet, go, nav, sheet, startAdminSwitch, startNav, useAdminOn, useNow, useToast } from '@/lib/ui';
+import { closeSheet, go, nav, sheet, startAdminSwitch, startNav, useAdminOn, useNow } from '@/lib/ui';
+import { Toast } from './bits';
 import { HomePage } from './home';
 import { MatchPage } from './match-page';
 import { Scorer, ServerPicker } from './scorer';
@@ -18,7 +19,7 @@ import { SheetHost } from './sheets';
 import { TournamentPage } from './tournament';
 
 export function Shell() {
-  const here = nav.use(), s = session.use(), p = picking.use(), me = auth.use().me, toastText = useToast(), sheetOpen = !!sheet.use();
+  const here = nav.use(), s = session.use(), p = picking.use(), me = auth.use().me, sheetOpen = !!sheet.use();
   // A running match stays on screen whatever the address says, so a stray "back" gesture never leaves it
   const tid = s?.tid ?? p?.tid ?? (here.view === 'home' ? null : here.tid);
   const home = useHome(), v = useTournament(tid);
@@ -41,8 +42,10 @@ export function Shell() {
   }, []);
 
   // The open tournament: live, unless this device has it in Offline mode
-  const offline = !!v?.offline, signedIn = !!me, club = v?.t.club_id ?? null, inClub = !!home?.clubs.some(c => c.club.id === club);
-  useEffect(() => { if (!tid || offline || !signedIn) return; return follow(tid, inClub ? club : null) }, [tid, offline, signedIn, club, inClub]);
+  const offline = !!v?.offline, signedIn = !!me, club = v?.t.club_id ?? null;
+  // Its players come from the club, or from the tournament itself for members without one. The public link doesn't include them
+  const people = home?.clubs.some(c => c.club.id === club) ? `club:${club}` : v?.role ? `roster:${tid}` : null;
+  useEffect(() => { if (!tid || offline || !signedIn) return; return follow(tid, people) }, [tid, offline, signedIn, people]);
   const isAdmin = !!v?.isAdmin, isOwner = !!v?.isOwner;
   useEffect(() => { if (!tid || !isAdmin) return; void refreshHistory(tid).catch(() => undefined); if (isOwner) void releaseOrphan(tid) }, [tid, isAdmin, isOwner]);
 
@@ -58,15 +61,7 @@ export function Shell() {
         : here.view === 'home' || (!me && v === null) ? <HomePage home={home} waiting={waiting.count} />
         : <InTournament v={v} gone={gone} waiting={waiting.count} />}
       <SheetHost v={v ?? null} home={home} />
-      {toastText && (
-        <div
-          role="status"
-          className={`pointer-events-none fixed left-1/2 z-[70] w-max max-w-[calc(100%-32px)] -translate-x-1/2 rounded-[10px] bg-[#0b0f14] px-[18px] py-3 font-semibold text-white shadow-[0_4px_20px_rgb(0_0_0/.3)] ${
-            sheetOpen ? 'top-[max(16px,env(safe-area-inset-top))]' : 'bottom-[max(24px,calc(env(safe-area-inset-bottom)+12px))]'
-          }`}>
-          {toastText}
-        </div>
-      )}
+      <Toast top={sheetOpen} />
     </>
   );
 }

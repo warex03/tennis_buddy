@@ -20,4 +20,3 @@ export function makeSlug(name: string): string {
   const s = name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
   return `${s || 'tennis'}-${pick(LETTERS, 4)}`;
 }
-export const makePin = () => pick('0123456789', 6);

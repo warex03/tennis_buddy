@@ -4,7 +4,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/field';
 import { auth } from '@/data/auth';
-import { codeFrom, joinWithPin } from '@/data/account';
+import { codeFrom, openShared } from '@/data/account';
 import { explain } from '@/data/errors';
 import { configured } from '@/data/supabase';
 import type { TournamentRow } from '@/data/types';
@@ -15,14 +15,14 @@ import { Waiting } from './tournament';
 
 export function HomePage({ home, waiting }: { home: HomeView | undefined; waiting: number }) {
   const { me, expired } = auth.use(), organizer = !!me && !me.anonymous;
-  const empty = !!home && !home.clubs.length && !home.standalone.length && !home.joined.length;
+  const empty = !!home && !home.clubs.length && !home.standalone.length && !home.shared.length;
   return (
     <main className="wrap">
       <div className="mb-1">
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a href="/" className="inline-flex items-center gap-1.5 text-sm font-bold text-muted-foreground hover:text-foreground">
           <span className="size-4 [--ball:#e4ff3a]"><Ball /></span>
-          Match Point
+          Tennis Buddy
         </a>
       </div>
       <header className="flex min-h-12 items-center gap-1.5">
@@ -36,13 +36,13 @@ export function HomePage({ home, waiting }: { home: HomeView | undefined; waitin
 
       {configured && !me && (
         <>
-          <section className="mt-3"><h2 className="text-lg">Score at a court</h2><p className="hint mb-3">Scan the Scorer QR code, or type the join code and PIN the organizer gave you.</p><JoinForm /></section>
+          <section className="mt-3"><h2 className="text-lg">Score at a court</h2><p className="hint mb-3">Scan the tournament’s QR code, or type its link here. You don’t need an account.</p><LinkForm onOpen={openHere} /></section>
           <section className="mt-8"><h2 className="text-lg">Run a tournament</h2><p className="hint mb-3">Organizers sign in with Google.</p><a href="/login" className="inline-flex min-h-[46px] items-center rounded-[9px] bg-muted px-4 font-bold">Sign in</a></section>
         </>
       )}
 
       {me && !home?.loaded && empty && <p className="hint mt-4" role="status">Loading tournaments…</p>}
-      {me && home?.loaded && empty && <p className="hint mt-4">{organizer ? 'Nothing here yet. Create a club to share players between tournaments, or start a tournament on its own.' : 'You haven’t joined a tournament on this device.'}</p>}
+      {me && home?.loaded && empty && <p className="hint mt-4">{organizer ? 'Nothing here yet. Create a club to share players between tournaments, or start a tournament on its own.' : 'No tournaments on this device yet. Scan a tournament’s QR code, or open its link.'}</p>}
 
       {home?.clubs.map(({ club, role, tournaments }) => {
         const admin = organizer && (role === 'admin' || role === 'super_admin');
@@ -55,13 +55,13 @@ export function HomePage({ home, waiting }: { home: HomeView | undefined; waitin
           </Group>
         );
       })}
-      {!!home?.joined.length && <Group title="Joined with a PIN">{home.joined.map(t => <Row key={t.id} t={t} />)}</Group>}
+      {!!home?.shared.length && <Group title="Opened from a link">{home.shared.map(t => <Row key={t.id} t={t} />)}</Group>}
       {!!home?.standalone.length && <Group title={home.clubs.length ? 'Without a club' : 'Your tournaments'}>{home.standalone.map(t => <Row key={t.id} t={t} />)}</Group>}
 
       {me && (
         <div className="mt-7 flex flex-wrap gap-2.5">
           {organizer && <><Button variant="primary" onClick={() => openSheet({ type: 'newTournament', club: null })}>New tournament</Button><Button onClick={() => openSheet({ type: 'newClub' })}>New club</Button></>}
-          <Button onClick={() => openSheet({ type: 'join' })}>Join with a PIN</Button>
+          <Button onClick={() => openSheet({ type: 'link' })}>Open a tournament link</Button>
         </div>
       )}
       {me?.anonymous && <p className="hint mt-6">Organizing a tournament yourself? <a className="link" href="/login">Sign in with Google</a></p>}
@@ -80,21 +80,22 @@ const Row = ({ t }: { t: TournamentRow }) => (
   </button>
 );
 
-/** Join code and PIN. `code` is already known when the QR code was scanned. */
-export function JoinForm({ code: known, onJoined }: { code?: string; onJoined?: (tid: string) => void }) {
-  const [code, setCode] = useState(known ?? ''), [pin, setPin] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+const openHere = async (slug: string) => go({ view: 'list', tid: await openShared(slug) });
+
+/** For when the QR code can't be scanned: the link, or just the last part of it. */
+export function LinkForm({ onOpen }: { onOpen: (slug: string) => void | Promise<void> }) {
+  const [text, setText] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const submit = async (e: FormEvent) => {
-    e.preventDefault(); const c = codeFrom(code); if (!c) { setError('That join code doesn’t look right.'); return }
+    e.preventDefault(); const slug = codeFrom(text); if (!slug) { setError('That link doesn’t look right.'); return }
     setBusy(true); setError('');
-    try { const tid = await joinWithPin(c, pin.trim()); if (onJoined) onJoined(tid); else go({ view: 'list', tid }) } catch (x) { setError(explain(x)) }
+    try { await onOpen(slug) } catch (x) { setError(explain(x)) }
     setBusy(false);
   };
   return (
     <form onSubmit={submit} className="grid max-w-sm gap-3.5">
-      {!known && <Field label="Join code"><Input value={code} onChange={e => setCode(e.target.value)} placeholder="saturday-open-k3f9" autoCapitalize="none" autoCorrect="off" spellCheck={false} required /></Field>}
-      <Field label="PIN"><Input value={pin} onChange={e => setPin(e.target.value)} minLength={4} maxLength={16} placeholder="4–16 characters" className="num text-xl font-bold tracking-wider" autoCapitalize="none" autoCorrect="off" spellCheck={false} required /></Field>
+      <Field label="Tournament link or code"><Input value={text} onChange={e => setText(e.target.value)} placeholder="saturday-open-k3f9" autoCapitalize="none" autoCorrect="off" spellCheck={false} required /></Field>
       {error && <p role="alert" className="text-[15px] text-destructive">{error}</p>}
-      <Button type="submit" variant="primary" disabled={busy || !configured}>{busy ? 'Joining…' : 'Join as a scorer'}</Button>
+      <Button type="submit" variant="primary" disabled={busy || !configured}>{busy ? 'Opening…' : 'Open tournament'}</Button>
     </form>
   );
 }

@@ -30,6 +30,8 @@ export interface TournamentView {
   role: Role | null;
   isAdmin: boolean;
   isOwner: boolean;
+  /** Members, and everyone who has the public link, until the tournament is finished. */
+  canScore: boolean;
   /** Everyone the tournament can use: the club's players, or the organizer's. */
   pool: Player[];
   /** The pool plus removed players: ratings need everyone's starting level, also of those who aren't here today. */
@@ -88,7 +90,7 @@ export async function loadTournament(tid: string, uid: string | null): Promise<T
   const playing = new Set(matches.flatMap(m => [...m.a, ...m.b])), naming = all.filter(p => !p.gone && (p.entered || playing.has(p.id)));
 
   return {
-    t, role, isAdmin: role === 'admin' || role === 'super_admin', isOwner: role === 'super_admin',
+    t, role, isAdmin: role === 'admin' || role === 'super_admin', isOwner: role === 'super_admin', canScore: !t.finished_at && (!!role || t.is_public),
     everyone: all, pool: all.filter(p => !p.gone && (inScope.has(p.id) || p.entered)), roster: all.filter(p => !p.gone && p.entered),
     player: id => byId.get(id), matches, match: id => byMatch.get(id), names: makeNamer(naming, byId),
     busy: (m, skip) => busyPlayer(matches, m, skip), pending,
@@ -137,7 +139,7 @@ export const useEdits = (mid: string): MatchEditRow[] | undefined =>
 // ---------- Clubs and tournaments ----------
 
 export interface HomeClub { club: ClubRow; role: Role | null; tournaments: TournamentRow[] }
-export interface HomeView { clubs: HomeClub[]; standalone: TournamentRow[]; /** Joined with a PIN, without being in the club. */ joined: TournamentRow[]; loaded: boolean }
+export interface HomeView { clubs: HomeClub[]; standalone: TournamentRow[]; /** Opened from a public link, without being a member. */ shared: TournamentRow[]; loaded: boolean }
 
 /** Active tournaments first, then finished ones; newest first in both. */
 const newest = (a: TournamentRow, b: TournamentRow) => Number(!!a.finished_at) - Number(!!b.finished_at) || (b.finished_at ?? b.created_at).localeCompare(a.finished_at ?? a.created_at);
@@ -150,8 +152,8 @@ export async function loadHome(uid: string | null): Promise<HomeView> {
   for (const c of await db.offline_copies.toArray()) { const t = c.docs[at.tournament(c.tournament_id)]; if (t) d[at.tournament(c.tournament_id)] = t }
   const tournaments = docsOf<TournamentRow>(d, 'tournaments').sort(newest), clubs: HomeClub[] = [];
   for (const club of docsOf<ClubRow>(d, 'clubs').sort((a, b) => a.name.localeCompare(b.name))) clubs.push({ club, role: await clubRole(d, club.id, uid), tournaments: tournaments.filter(t => t.club_id === club.id) });
-  const known = new Set(clubs.map(c => c.club.id));
-  return { clubs, standalone: tournaments.filter(t => !t.club_id), joined: tournaments.filter(t => t.club_id && !known.has(t.club_id)), loaded: !!await db.meta.get('home') };
+  const known = new Set(clubs.map(c => c.club.id)), links = new Set(await db.shared.toCollection().primaryKeys()), shared = (t: TournamentRow) => links.has(t.id) || (!!t.club_id && !known.has(t.club_id));
+  return { clubs, standalone: tournaments.filter(t => !t.club_id && !shared(t)), shared: tournaments.filter(shared), loaded: !!await db.meta.get('home') };
 }
 export const useHome = (): HomeView | undefined => { const uid = auth.use().me?.id ?? null; return useLiveQuery(() => loadHome(uid), [uid]) };
 

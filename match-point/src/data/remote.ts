@@ -17,15 +17,6 @@ const many = async (name: string, args: Raw): Promise<Answer> => ({ matches: (aw
 
 /** The server only accepts a score with a higher rev than its own, so a late answer must never leave us behind. */
 const revFor = async (mid: string, rev: number) => Math.max(rev, ((await db.matches.get(mid))?.rev ?? 0) + 1);
-const serverRow = async (mid: string) => { const r = await ask<Raw | null>(sb().from('matches').select('*').eq('id', mid).abortSignal(patience()).maybeSingle()); return r && readMatch(r) };
-
-/** A retry after a lost answer is refused as "not yours any more", although the first try worked. */
-async function unlessDone(send: Promise<Answer>, mid: string, done: (m: MatchRow) => boolean): Promise<Answer> {
-  try { return await send } catch (e) {
-    if (!(e instanceof Refused) || e.code !== 'not_holder') throw e;
-    const m = await serverRow(mid); if (m && done(m)) return { matches: [m] }; throw e;
-  }
-}
 
 /** Adds a row. A duplicate id means an earlier try already got through. */
 async function insert(table: string, row: Raw): Promise<void> {
@@ -72,8 +63,8 @@ export async function perform(op: Op, uid: string): Promise<Answer> {
 
     case 'start_match': return one('start_match', { p_match: op.mid, p_device: dev, p_first: op.first, p_order: op.order, p_swapped: op.swapped, p_rev: op.rev });
     case 'save_score': return one('save_score', { p_match: op.mid, p_device: dev, p_rev: await revFor(op.mid, op.rev), p_points: pointsSchema.parse(op.points), p_swapped: op.swapped, p_sets: op.sets, p_winner: op.winner });
-    case 'end_match': return unlessDone(one('end_match', { p_match: op.mid, p_device: dev, p_rev: op.rev, p_outcome: op.outcome, p_winner: op.winner, p_sets: op.sets }), op.mid, m => m.status === 'done' && m.outcome === op.outcome && m.winner === (op.outcome === 'cancelled' ? null : op.winner));
-    case 'release_match': return unlessDone(one('release_match', { p_match: op.mid, p_device: dev, p_rev: op.rev }), op.mid, m => m.status === 'ready' && !m.device_id);
+    case 'end_match': return one('end_match', { p_match: op.mid, p_device: dev, p_rev: op.rev, p_outcome: op.outcome, p_winner: op.winner, p_sets: op.sets });
+    case 'release_match': return one('release_match', { p_match: op.mid, p_device: dev, p_rev: op.rev });
     case 'close_match': return one('close_match', { p_match: op.mid, p_device: dev });
     case 'record_walkover': return one('record_walkover', { p_match: op.mid, p_winner: op.winner, p_rev: op.rev, p_device: dev });
     case 'takeover_match': return one('takeover_match', { p_match: op.mid, p_device: dev });
@@ -86,3 +77,12 @@ export async function perform(op: Op, uid: string): Promise<Answer> {
     case 'reset_match': return { matches: [readMatch(await update('matches', op.mid, { ...READY, rev: await revFor(op.mid, op.rev) }))] };
   }
 }
+
+// ---------- Who is scoring right now ----------
+
+// These two skip the outbox: they are about this very moment, so sending them later would be wrong.
+
+/** Says that this device is still at the match, or with `here` false that it has been put down. Is the match still ours? */
+export const stillScoring = (mid: string, here: boolean) => rpc<boolean>('still_scoring', { p_match: mid, p_device: deviceId(), p_here: here });
+/** Is the device that holds this match online and scoring? */
+export const isBeingScored = (mid: string) => rpc<boolean>('is_being_scored', { p_match: mid });

@@ -40,10 +40,9 @@ export function SetupPage({ v, adminOn }: { v: TournamentView; adminOn: boolean 
         {v.isOwner && !finished && <OfflineMode v={v} />}
         {v.lockedElsewhere && !v.isOwner && <p className="hint mt-2">{LOCKED}</p>}
         <Section title="Scorers">
-          <p className="hint mb-2.5">{t.has_scorer_pin ? 'Anyone with the PIN can score matches here, without an account.' : 'Set a PIN so people can score from their own phone, without an account.'}</p>
+          <p className="hint mb-2.5">{t.is_public ? 'Anyone with the public link can follow the scores and score matches, without an account. One device scores a match at a time.' : 'The public link is off, so only members can see the scores and score matches.'}</p>
           <div className="flex flex-wrap gap-2.5">
-            {!finished && <Button disabled={!!v.offline} onClick={() => openSheet({ type: 'pin' })}>{t.has_scorer_pin ? 'Change PIN' : 'Set a PIN'}</Button>}
-            {t.has_scorer_pin && !finished && <Button onClick={() => openSheet({ type: 'share' })}>Show QR code</Button>}
+            {t.is_public && <Button onClick={() => openSheet({ type: 'share' })}>Show QR code</Button>}
             {v.isOwner && <Button disabled={!!v.offline} onClick={() => openSheet({ type: 'members', club: t.club_id, tid: t.club_id ? null : t.id })}>Members</Button>}
           </div>
         </Section>

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { auth, onSession, startAuth } from '@/data/auth';
 import { configured, sb } from '@/data/supabase';
 
-/** Google only, for organizers. Scorers join with a PIN at /join/<slug>. */
+/** Google only, for organizers. Scorers just open the tournament's public link at /t/<slug>. */
 export default function LoginPage() {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   useEffect(() => {
@@ -25,7 +25,7 @@ export default function LoginPage() {
   return (
     <main className="wrap max-w-sm!">
       <h1 className="mt-3 text-[clamp(23px,5vw,32px)] leading-[1.1]">Sign in</h1>
-      <p className="hint mt-2 mb-5">For organizers. To score at a court you only need the tournament’s PIN.</p>
+      <p className="hint mt-2 mb-5">For organizers. To score at a court you only need the tournament’s link or QR code.</p>
       {!configured ? <p className="hint">The app isn’t connected to a server yet.</p> : (
         <div className="grid"><Button variant="primary" disabled={busy} onClick={() => void google()}>Continue with Google</Button></div>
       )}

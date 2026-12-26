@@ -1,5 +1,5 @@
 // One person in several clubs. Every club keeps its own card for them (name, nickname, level); the server remembers which
-// cards are the same person and lets their results count in each of those clubs. Like PINs, this needs a connection.
+// cards are the same person and lets their results count in each of those clubs. This needs a connection.
 import type { Level } from '@/domain/matchmaking';
 import { db } from './db';
 import { Unreachable, ask } from './errors';

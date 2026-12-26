@@ -44,7 +44,7 @@ export function TournamentPage({ v, admin, waiting }: { v: TournamentView; admin
 
   const open = (m: Match) => {
     if (m.status === 'ongoing' && m.holder === deviceHash()) return enter(t.id, m, t.format);
-    if (m.status === 'ready' && v.role && !finished) {
+    if (m.status === 'ready' && v.canScore) {
       const busy = v.busy(m); if (busy) return toast(`${v.names.list([busy])[0]} is still playing.`);
       return pick(t.id, m);
     }

@@ -23,6 +23,12 @@ export interface OutboxItem {
 /** Offline mode: the whole tournament on this device. `base` is the server copy it started from. */
 export interface OfflineCopy { tournament_id: string; docs: DocMap; base: DocMap; at: number; gone?: boolean }
 
+/**
+ * A tournament this device only knows from its public link. The link shows less than a member sees (initials instead of
+ * last names, no levels), so its players stay in here and never replace a full row in `players`.
+ */
+export interface SharedRow { tournament_id: string; slug: string; players: PlayerRow[] }
+
 // serverStore = every table except outbox and offline_copies: the last copy from the server, never edited by a tap.
 class MatchPointDB extends Dexie {
   clubs!: Table<ClubRow, string>;
@@ -35,6 +41,7 @@ class MatchPointDB extends Dexie {
   match_edits!: Table<MatchEditRow, string>;
   /** Results of this club's players in other clubs, one row per club or organizer (see scopeOf). */
   linked!: Table<LinkedRow, string>;
+  shared!: Table<SharedRow, string>;
   outbox!: Table<OutboxItem, number>;
   offline_copies!: Table<OfflineCopy, string>;
   /** Small facts about the store itself, such as which tournaments have been loaded once. */
@@ -56,8 +63,9 @@ class MatchPointDB extends Dexie {
       meta: 'key',
     });
     this.version(2).stores({ linked: 'scope' });
+    this.version(3).stores({ shared: 'tournament_id' });
   }
 }
 
 export const db = new MatchPointDB();
-export const serverTables = () => [db.clubs, db.club_members, db.tournaments, db.tournament_members, db.players, db.tournament_players, db.matches, db.match_edits, db.linked, db.meta];
+export const serverTables = () => [db.clubs, db.club_members, db.tournaments, db.tournament_members, db.players, db.tournament_players, db.matches, db.match_edits, db.linked, db.shared, db.meta];

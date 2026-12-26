@@ -50,13 +50,13 @@ export type Sheet =
   | { type: 'menu' | 'early' }
   | { type: 'walkover' | 'result'; mid: string }
   | { type: 'lineup'; mid: string | null }
-  | { type: 'round' | 'rank' | 'share' | 'pin' }
+  | { type: 'round' | 'rank' | 'share' }
   | { type: 'player'; id: string | null }
   /** Someone from another club: a new player here, or linked to our own player `as`. */
   | { type: 'pickPlayer'; as: string | null }
   | { type: 'members'; club: string | null; tid: string | null }
   | { type: 'clash'; list: Clash[]; leave: boolean }
-  | { type: 'newClub' | 'join' | 'account' }
+  | { type: 'newClub' | 'link' | 'account' }
   | { type: 'newTournament'; club: string | null }
   | { type: 'club'; id: string };
 export const sheet = createStore<Sheet | null>(null);
@@ -85,15 +85,6 @@ export const closeSheet = (): void => {
     sheetPushed = false;
   }
 };
-
-/** Keeps newly-created Scorer PINs in memory for this session so opening the QR sheet doesn't erase them. */
-const knownPins = createStore<Record<string, string>>({});
-export const rememberPin = (tid: string, pin: string | null): void => {
-  const next = { ...knownPins.get() };
-  if (pin) next[tid] = pin; else delete next[tid];
-  knownPins.set(next);
-};
-export const useKnownPin = (tid: string): string | null => knownPins.use()[tid] ?? null;
 
 /** Child lock: an owner can hand over this tablet without handing over the controls. */
 const adminStore = createStore(true);

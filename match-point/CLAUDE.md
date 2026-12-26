@@ -4,8 +4,10 @@ Read `DESIGN.md` before writing code. It holds the settled product requirements,
 
 ## What this is
 - `prototype/` is the working reference app in plain HTML and JavaScript (`index.html` and `matchmaking.js`) for behaviour, pure logic and visual design.
-- `supabase/migrations/0001_init.sql` is the hardened Postgres schema: multi-club + standalone tournaments, PIN-based court-side scorer onboarding, RLS, atomic match/round RPCs, offline checkout lock, `match_edits` audit trigger and sanitized Realtime Broadcast.
+- `supabase/migrations/0001_init.sql` is the hardened Postgres schema: multi-club + standalone tournaments, RLS, atomic match/round RPCs, offline checkout lock, `match_edits` audit trigger and sanitized Realtime Broadcast.
 - `supabase/migrations/0003_players_in_several_clubs.sql` lets one person be in several clubs: a card (`players` row) per club, linked by `person_id`. Never show one club's names to the organizers of another.
+- `supabase/migrations/0004_score_from_the_public_link.sql` lets anyone with the public link score, without a PIN. They are not members: they only read `get_public_tournament`, and one device holds a match until 45 seconds after it was last heard of.
+- `/` presents Tennis Buddy, the whole repo, with Match Point as one of its tools. When a service in another folder becomes usable or changes, update `TOOLS` in `src/components/landing.tsx`.
 - `tests/` contains legacy prototype check scripts for reference only.
 - **The job:** build the production app inside `match-point/` using Next.js, TypeScript, Dexie, Serwist and Supabase, one build step at a time. It is deployed on Vercel (root directory `match-point`). The `Dockerfile`, root `docker-compose.yml` entry and `make up`, `make logs` and `make down` are for running it locally.
 

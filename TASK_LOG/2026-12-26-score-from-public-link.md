@@ -1,0 +1,5 @@
+# Score matches from the public link, without PINs
+Date: 2026-12-26
+Status: done
+What: Anyone with a tournament's public link (`/t/<slug>`) can now follow and score its matches without an account; scorer PINs and `/join/<slug>` are gone (old QR codes redirect). One device holds a match until 45 seconds after it was last heard of, then anyone who can score may carry on; admins can take over any time. `/` now presents Tennis Buddy as a whole. Main type check passes; no run of the app or the migration was checked while logging. Migration 0004 has to run on the real Supabase project after 0003 and right before deploying (not confirmed whether either has been run); it deletes all PINs and PIN-joined scorers. Staged, not committed.
+Files: match-point/supabase/migrations/0004_score_from_the_public_link.sql, match-point/src/data/, match-point/src/lib/, match-point/src/components/ (app/, landing, scoreboard), match-point/src/app/ (page, login, join removed), match-point/next.config.ts, match-point/DESIGN.md, match-point/README.md, match-point/CLAUDE.md

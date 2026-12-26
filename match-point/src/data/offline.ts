@@ -35,7 +35,7 @@ export async function goOffline(tid: string): Promise<void> {
   } finally { busy.delete(tid) }
 }
 
-/** The checkout itself and the PIN are managed online, so they are never a conflict. */
+/** The checkout itself is managed online, so it is never a conflict. Copies made before scorer PINs were dropped still have the last one. */
 const SERVER_ONLY = ['offline_device_id', 'offline_at', 'has_scorer_pin'];
 const comparable = (path: string, d: Doc): Doc => path.startsWith('tournaments/') ? Object.fromEntries(Object.entries(d).filter(([k]) => !SERVER_ONLY.includes(k))) : d;
 const comparableAll = (m: DocMap): DocMap => Object.fromEntries(Object.entries(m).map(([k, d]) => [k, comparable(k, d)]));

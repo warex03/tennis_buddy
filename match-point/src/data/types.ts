@@ -13,10 +13,10 @@ export interface ClubRow { id: string; slug: string; name: string; created_by: s
 export interface ClubMemberRow { club_id: string; user_id: string; role: Role; created_at: string }
 export interface TournamentRow {
   id: string; club_id: string | null; owner_id: string | null; slug: string; name: string; kind: Kind; format: Format;
-  is_public: boolean; has_scorer_pin: boolean; offline_device_id: string | null; offline_at: string | null;
+  is_public: boolean; offline_device_id: string | null; offline_at: string | null;
   finished_at: string | null; created_at: string; updated_at: string;
 }
-export interface TournamentMemberRow { tournament_id: string; user_id: string; role: Role; via_pin: boolean; created_at: string }
+export interface TournamentMemberRow { tournament_id: string; user_id: string; role: Role; created_at: string }
 export interface PlayerRow {
   id: string; club_id: string | null; owner_id: string | null; first_name: string; last_name: string; nickname: string;
   level: Level | null; reclub_user_id: string | null; removed_at: string | null; created_at: string; updated_at: string;

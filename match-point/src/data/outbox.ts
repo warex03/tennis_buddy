@@ -118,7 +118,7 @@ async function applyToServerCopy(op: Op): Promise<void> {
   const tid = tournamentOf(op), before: DocMap = tid ? await readDocs(tid) : {};
   if ('id' in op && op.type.endsWith('_club')) { const c = await db.clubs.get(op.id); if (c) before[at.club(op.id)] = c }
   if (op.type === 'create_club') await putClubMember({ club_id: op.id, user_id: op.owner, role: 'super_admin', created_at: new Date(op.at).toISOString() });
-  if (op.type === 'create_tournament' && !op.row.club_id) await putTournamentMember({ tournament_id: op.row.id, user_id: op.row.owner_id, role: 'super_admin', via_pin: false, created_at: new Date(op.at).toISOString() });
+  if (op.type === 'create_tournament' && !op.row.club_id) await putTournamentMember({ tournament_id: op.row.id, user_id: op.row.owner_id, role: 'super_admin', created_at: new Date(op.at).toISOString() });
   const after = { ...before }; applyOp(after, op, who()); await writeDiff(before, after);
 }
 

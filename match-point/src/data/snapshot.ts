@@ -3,7 +3,7 @@ import { db, serverTables } from './db';
 import { hasSession } from './auth';
 import { Refused, Unreachable, ask } from './errors';
 import { at, type Op } from './ops';
-import { linkedSchema, readEdit, readMatch, readPlayer, readTournament } from './schemas';
+import { linkedSchema, readEdit, readMatch, readPlayer, readShared, readTournament } from './schemas';
 import { loaded, mark, memberPath, newer, replaceRows, dropTournament, scopedPlayers, scopeOf, toDocs, type Scope } from './store';
 import { patience, sb } from './supabase';
 import { ROOT_LANE } from './lanes';
@@ -38,20 +38,34 @@ export async function refreshHome(uid: string): Promise<void> {
     await replaceRows(db.clubs, await db.clubs.toArray(), clubs, c => at.club(c.id), c => c.id, since);
     await replaceRows(db.club_members, await db.club_members.toArray(), clubMembers, memberPath.club, m => [m.club_id, m.user_id], since);
     await replaceRows(db.tournament_members, await db.tournament_members.toArray(), tourMembers, memberPath.tournament, m => [m.tournament_id, m.user_id], since);
-    const have = await db.tournaments.toArray(), seen = new Set(tournaments.map(t => t.id)), kept = new Set((await db.offline_copies.toArray()).map(c => c.tournament_id));
+    const have = await db.tournaments.toArray(), seen = new Set(tournaments.map(t => t.id)), kept = new Set([...await db.offline_copies.toArray(), ...await db.shared.toArray()].map(c => c.tournament_id));
     const gone = have.filter(t => !seen.has(t.id) && !kept.has(t.id) && !newer(at.tournament(t.id), since));
     await replaceRows(db.tournaments, have.filter(t => seen.has(t.id)), tournaments, t => at.tournament(t.id), t => t.id, since);
     for (const t of gone) await dropTournament(t.id);
     await db.meta.put({ key: 'home', at: Date.now() });
   });
+  // Tournaments opened from a link aren't in those answers, so the ones still going are asked for one by one
+  for (const { tournament_id: id } of await db.shared.toArray()) if (!(await db.tournaments.get(id))?.finished_at) void refreshTournament(id).catch(() => undefined);
 }
 
-interface Fetched { t: TournamentRow; entries: EntryRow[]; matches: MatchRow[]; edits: MatchEditRow[]; players: PlayerRow[] }
+interface Fetched {
+  t: TournamentRow; entries: EntryRow[]; matches: MatchRow[]; edits: MatchEditRow[]; players: PlayerRow[];
+  /** This person is no member: all of it comes from the public link. */
+  shared?: boolean;
+}
+/** null when there is no such tournament, or its public link is off. */
+async function fetchShared(slug: string): Promise<Fetched | null> {
+  const data = await ask<unknown>(sb().rpc('get_public_tournament', { p_slug: slug }).abortSignal(patience()));
+  return data ? { ...readShared(data), edits: [], shared: true } : null;
+}
 async function fetchTournament(tid: string): Promise<Fetched> {
   await signedIn();
-  const s = sb();
-  const raw = await ask<Raw | null>(s.from('tournaments').select('*').eq('id', tid).abortSignal(patience()).maybeSingle());
-  if (!raw) throw new Refused('tournament_gone');
+  const s = sb(), link = await db.shared.get(tid);
+  const [raw, shared] = await Promise.all([
+    ask<Raw | null>(s.from('tournaments').select('*').eq('id', tid).abortSignal(patience()).maybeSingle()),
+    link ? fetchShared(link.slug) : null,
+  ]);
+  if (!raw) { if (shared) return shared; throw new Refused('tournament_gone') }
   const t = readTournament(raw);
   const scope = (a: number, b: number) => { const q = s.from('players').select('*'); return (t.club_id ? q.eq('club_id', t.club_id) : q.is('club_id', null).eq('owner_id', t.owner_id ?? tid)).order('id').range(a, b).abortSignal(patience()) };
   const [entries, matches, edits, scoped] = await Promise.all([
@@ -83,10 +97,23 @@ export async function refreshTournament(tid: string): Promise<void> {
     if (!waiting) await db.transaction('rw', serverTables(), () => dropTournament(tid));
     return;
   }
+  await save(f, since);
+}
+
+/** Asks whether a public link leads anywhere, without keeping anything. */
+export const linkWorks = async (slug: string): Promise<boolean> => !!await fetchShared(slug);
+/** Opens a tournament from its public link. Returns its id, or null when the link leads nowhere. */
+export async function loadShared(slug: string): Promise<string | null> {
+  const since = mark(), f = await fetchShared(slug); if (!f) return null;
+  await save(f, since); return f.t.id;
+}
+
+async function save(f: Fetched, since: number): Promise<void> {
+  const tid = f.t.id;
   await db.transaction('rw', serverTables(), async () => {
-    const players = await scopedPlayers(f.t, []);
     await replaceRows(db.tournaments, [f.t], [f.t], t => at.tournament(t.id), t => t.id, since);
-    await replaceRows(db.players, players, f.players, p => at.player(p.id), p => p.id, since);
+    if (f.shared) await db.shared.put({ tournament_id: tid, slug: f.t.slug, players: f.players });
+    else { await db.shared.delete(tid); await replaceRows(db.players, await scopedPlayers(f.t, []), f.players, p => at.player(p.id), p => p.id, since) }
     await replaceRows(db.tournament_players, await db.tournament_players.where('tournament_id').equals(tid).toArray(), f.entries, entryPath, entryKey, since);
     await replaceRows(db.matches, await db.matches.where('tournament_id').equals(tid).toArray(), f.matches, m => at.match(m.id), m => m.id, since);
     await db.match_edits.where('tournament_id').equals(tid).delete(); await db.match_edits.bulkPut(f.edits);

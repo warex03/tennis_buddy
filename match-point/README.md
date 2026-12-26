@@ -45,11 +45,12 @@ Edits under `match-point/` hot-reload automatically via Next.js Fast Refresh. `M
    - `supabase/migrations/0001_init.sql`: tables, row level security, match and round functions, live updates
    - `supabase/migrations/0002_grants_and_members.sql`: table grants, plus finding and adding members by email. Without the grants every request is refused
    - `supabase/migrations/0003_players_in_several_clubs.sql`: the same player in several clubs, with results from all of them in the ratings. Run it before deploying the app version that uses it
-2. Authentication → Sign In / Providers: turn on **Google** and **Anonymous sign-ins** (for scorers with a PIN), and turn **Email** off. Google needs an OAuth client of type Web application from Google Cloud Console, with `https://<project-ref>.supabase.co/auth/v1/callback` as its authorized redirect URI
+   - `supabase/migrations/0004_score_from_the_public_link.sql`: anyone with a tournament's public link can score, without a PIN. It deletes all Scorer PINs and the scorers who joined with one. Run it right before deploying: the older app version can't set PINs after it, and the new one can't score without it
+2. Authentication → Sign In / Providers: turn on **Google** and **Anonymous sign-ins** (for people who score from the public link), and turn **Email** off. Google needs an OAuth client of type Web application from Google Cloud Console, with `https://<project-ref>.supabase.co/auth/v1/callback` as its authorized redirect URI
 3. Authentication → URL Configuration: set the Site URL to the app's address and add `<address>/login` to the redirect URLs
 4. Realtime → Settings: turn off **Allow public access**, so only the private channels in the migration work
 
-Anonymous sign-ins are limited per IP address per hour (Authentication → Rate Limits). A whole club joining over one Wi-Fi may need a higher limit.
+Anonymous sign-ins are limited per IP address per hour (Authentication → Rate Limits). Only people who score count, not those who watch, but a whole club scoring over one Wi-Fi may need a higher limit.
 
 ## Work on it
 
@@ -70,7 +71,7 @@ There are no automated tests for now; use the checklists in `DESIGN.md`.
 | `src/data` | Dexie tables, the outbox, live updates, snapshots and Offline mode |
 | `src/lib` | The running match, actions behind the buttons, navigation |
 | `src/components` | Screens and sheets |
-| `src/app` | Routes: the app shell, `/login`, `/join/<slug>`, `/t/<slug>` and its JSON endpoint, the service worker |
+| `src/app` | Routes: the Tennis Buddy page, the app shell, `/login`, `/t/<slug>` and its JSON endpoint, the service worker |
 
 ## How a change travels
 

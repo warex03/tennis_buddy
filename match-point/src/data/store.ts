@@ -32,7 +32,7 @@ export async function dropTournament(id: string): Promise<void> {
   touch(at.tournament(id));
   await db.tournaments.delete(id);
   for (const t of [db.tournament_players, db.matches, db.match_edits, db.tournament_members] as Table[]) await t.where('tournament_id').equals(id).delete();
-  await db.meta.delete(loaded(id));
+  await db.shared.delete(id); await db.meta.delete(loaded(id));
 }
 export const loaded = (tid: string) => `loaded:${tid}`;
 
@@ -62,7 +62,8 @@ export async function scopedPlayers(t: TournamentRow | undefined, mentioned: Ite
 
 /** One tournament as a flat map of documents: what applyOp, the offline copy and plan() work on. */
 export async function readDocs(tid: string): Promise<DocMap> {
-  const [t, entries, matches] = await Promise.all([db.tournaments.get(tid), db.tournament_players.where('tournament_id').equals(tid).toArray(), db.matches.where('tournament_id').equals(tid).toArray()]);
+  const [t, entries, matches, link] = await Promise.all([db.tournaments.get(tid), db.tournament_players.where('tournament_id').equals(tid).toArray(), db.matches.where('tournament_id').equals(tid).toArray(), db.shared.get(tid)]);
+  if (link) return toDocs(t, entries, matches, link.players);
   const mentioned = [...entries.map(e => e.player_id), ...matches.flatMap(m => [m.a1, m.a2, m.b1, m.b2].filter((i): i is string => !!i))];
   return toDocs(t, entries, matches, await scopedPlayers(t, mentioned));
 }

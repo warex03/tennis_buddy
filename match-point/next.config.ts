@@ -13,6 +13,8 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   agentRules: false,
   experimental: { agentUpgrade: false },
+  // QR codes printed while scorers still joined with a PIN
+  redirects: async () => [{ source: '/join/:slug', destination: '/t/:slug', permanent: true }],
   async headers() {
     return [
       {

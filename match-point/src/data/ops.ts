@@ -112,7 +112,7 @@ export function applyOp(d: DocMap, op: Op, who: Who): void {
     case 'update_club': { const c = d[at.club(op.id)]; if (c) d[at.club(op.id)] = { ...c, name: op.name }; break }
     case 'delete_club': delete d[at.club(op.id)]; break;
     case 'create_tournament':
-      d[at.tournament(op.row.id)] = { ...op.row, has_scorer_pin: false, offline_device_id: null, offline_at: null, finished_at: null, created_at: iso(op.at), updated_at: iso(op.at) } satisfies TournamentRow; break;
+      d[at.tournament(op.row.id)] = { ...op.row, offline_device_id: null, offline_at: null, finished_at: null, created_at: iso(op.at), updated_at: iso(op.at) } satisfies TournamentRow; break;
     case 'update_tournament': { const t = d[at.tournament(op.tid)]; if (t) d[at.tournament(op.tid)] = { ...t, ...op.patch }; break }
     case 'finish_tournament': { const t = d[at.tournament(op.tid)]; if (t) d[at.tournament(op.tid)] = { ...t, finished_at: iso(op.at) }; break }
     case 'delete_tournament':

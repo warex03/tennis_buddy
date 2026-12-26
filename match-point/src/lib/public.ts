@@ -1,10 +1,10 @@
 // Server only. Turns the database's public answer into the short names and scores a visitor may see.
-// Ids, first names, point logs and everything else stay here.
+// First names, point logs, player ids and everything else stay here.
 import { createClient } from '@supabase/supabase-js';
 import { makeNamer } from '@/domain/names';
 import { formatLine } from '@/domain/scoring';
 import { table } from '@/domain/tournament';
-import { publicPayloadSchema, readFormat, readMatch } from '@/data/schemas';
+import { publicPayloadSchema, readFormat, readMatch, spaced } from '@/data/schemas';
 import { toMatch } from '@/data/to-match';
 import { rowViews, type RowView } from './rows';
 
@@ -21,11 +21,10 @@ export async function loadPublic(slug: string): Promise<PublicView | null> {
   if (!data) return null;
 
   const { tournament: t, players, matches } = publicPayloadSchema.parse(data), format = readFormat(t.format);
-  // "DC" → "D C", so the naming rules read the same initials from it as from the full last name in the app
-  const everyone = players.map(p => ({ id: p.id, first: p.first_name, last: [...p.last_initials].join(' '), nick: p.nickname, gone: p.removed }));
+  const everyone = players.map(p => ({ id: p.id, first: p.first_name, last: spaced(p.last_initials), nick: p.nickname, gone: p.removed }));
   const names = makeNamer(everyone.filter(p => !p.gone), new Map(everyone.map(p => [p.id, p])));
-  const domainMatches = matches.map(m => toMatch(readMatch(m)));
-  const rows = rowViews(domainMatches, names, format).map((r, i) => ({ ...r, id: String(i) }));
+  const domainMatches = matches.map(m => toMatch(readMatch(m, true))), taken = new Set(matches.filter(m => m.scored_now).map(m => m.id));
+  const rows = rowViews(domainMatches, names, format).map(r => taken.has(r.id) ? { ...r, taken: true } : r);
   const standings: PublicStanding[] = table(domainMatches).map(r => ({ names: names.list(r.p), w: r.w, l: r.l, s: r.s, g: r.g }));
   return { name: t.name, line: `${t.kind === 'doubles' ? 'Doubles' : 'Singles'}. ${formatLine(format)}`, finished: !!t.finished_at, rows, standings };
 }

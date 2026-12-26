@@ -1,7 +1,7 @@
 // Everything that crosses the network is checked here: format JSON, RPC inputs, and rows coming back.
 import { z } from 'zod';
 import { DEFAULT_FORMAT, type Format } from '@/domain/scoring';
-import type { EditState, MatchEditRow, MatchRow, PlayerRow, TournamentRow } from './types';
+import type { EditState, EntryRow, MatchEditRow, MatchRow, PlayerRow, TournamentRow } from './types';
 import { md5 } from './md5';
 
 export const formatSchema = z.object({
@@ -21,7 +21,6 @@ export const readFormat = (x: unknown): Format => {
   return r.success ? r.data : DEFAULT_FORMAT;
 };
 
-export const pinSchema = z.string().trim().min(4, 'Use 4 to 16 characters.').max(16, 'Use 4 to 16 characters.');
 export const slugSchema = z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80);
 export const emailSchema = z.email();
 
@@ -42,7 +41,7 @@ type Raw = Record<string, unknown>;
 const iso = (x: unknown): string | null => { if (typeof x !== 'string') return null; const t = Date.parse(x); return Number.isNaN(t) ? null : new Date(t).toISOString() };
 const now0 = new Date(0).toISOString();
 
-/** `hashed` is true for Broadcast rows, whose device id is already md5. */
+/** `hashed` is true for rows from Broadcast and from the public link, whose device id is already md5. */
 export function readMatch(r: Raw, hashed = false): MatchRow {
   const device = typeof r.device_id === 'string' ? (hashed ? r.device_id : md5(r.device_id)) : null;
   const order = pair.safeParse(r.server_order);
@@ -60,7 +59,7 @@ export function readMatch(r: Raw, hashed = false): MatchRow {
 export function readTournament(r: Raw, hashed = false): TournamentRow {
   return {
     id: r.id as string, club_id: (r.club_id as string) ?? null, owner_id: (r.owner_id as string) ?? null, slug: r.slug as string, name: r.name as string,
-    kind: r.kind === 'doubles' ? 'doubles' : 'singles', format: readFormat(r.format), is_public: !!r.is_public, has_scorer_pin: !!r.has_scorer_pin,
+    kind: r.kind === 'doubles' ? 'doubles' : 'singles', format: readFormat(r.format), is_public: !!r.is_public,
     offline_device_id: typeof r.offline_device_id === 'string' ? (hashed ? r.offline_device_id : md5(r.offline_device_id)) : null,
     offline_at: iso(r.offline_at), finished_at: iso(r.finished_at), created_at: iso(r.created_at) ?? now0, updated_at: iso(r.updated_at) ?? now0,
   };
@@ -96,7 +95,25 @@ export const addableSchema = z.array(z.object({ id: z.string(), first_name: z.st
 
 // What the public endpoint of the database may return. Unknown keys are dropped on purpose.
 export const publicPayloadSchema = z.object({
-  tournament: z.object({ name: z.string(), kind: z.enum(['singles', 'doubles']), format: z.unknown(), finished_at: z.string().nullable() }),
+  tournament: z.object({
+    id: z.string(), slug: z.string(), name: z.string(), kind: z.enum(['singles', 'doubles']), format: z.unknown(), is_public: z.boolean(),
+    offline_device_id: z.string().nullable(), finished_at: z.string().nullable(), created_at: z.string(), updated_at: z.string(),
+  }),
   players: z.array(z.object({ id: z.string(), first_name: z.string(), last_initials: z.string(), nickname: z.string(), removed: z.boolean() })),
   matches: z.array(z.record(z.string(), z.unknown())),
 });
+
+/** "DC" → "D C", so the naming rules read the same initials from it as from a full last name. */
+export const spaced = (initials: string): string => [...initials].join(' ');
+
+/** What the public link shows, as the rows a member would get. */
+export function readShared(data: unknown): { t: TournamentRow; entries: EntryRow[]; matches: MatchRow[]; players: PlayerRow[] } {
+  const p = publicPayloadSchema.parse(data), t = readTournament(p.tournament, true);
+  return {
+    t, matches: p.matches.map(m => readMatch(m, true)),
+    // Names are told apart among everyone in the answer, exactly like on the public page
+    entries: p.players.map(x => ({ tournament_id: t.id, player_id: x.id, away: false })),
+    // The dates are made up: they keep the order of the answer, which decides who is Ana 1 and who is Ana 2
+    players: p.players.map((x, i) => readPlayer({ ...x, last_name: spaced(x.last_initials), removed_at: x.removed ? now0 : null, created_at: new Date(i).toISOString() })),
+  };
+}

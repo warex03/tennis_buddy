@@ -13,7 +13,7 @@ import { deleteMatch, LOCKED, resetMatch, saveLineup, saveResult, saveWalkover }
 import { OUTCOMES, rowView, statusText } from '@/lib/rows';
 import { asMatch, endEarly, leave, picking, reopen, scoreOf, session } from '@/lib/scoring-session';
 import { closeSheet, go, openSheet, sheet, toast, useAdminOn, useSure, type Sheet } from '@/lib/ui';
-import { AccountSheet, ClubSheet, JoinSheet, MembersSheet, NewClubSheet, NewTournamentSheet, PinSheet, ShareSheet } from './sheets-online';
+import { AccountSheet, ClubSheet, LinkSheet, MembersSheet, NewClubSheet, NewTournamentSheet, ShareSheet } from './sheets-online';
 import { PickPlayerSheet } from './sheets-links';
 import { PlayerSheet, RoundSheet } from './sheets-players';
 import { runSync } from './tournament';
@@ -29,14 +29,13 @@ function Content({ s, v, home, admin }: { s: Sheet; v: TournamentView | null; ho
     case 'newClub': return <NewClubSheet />;
     case 'newTournament': return <NewTournamentSheet club={home?.clubs.find(c => c.club.id === s.club)?.club ?? null} />;
     case 'club': { const c = home?.clubs.find(x => x.club.id === s.id); return c ? <ClubSheet c={c} /> : null }
-    case 'join': return <JoinSheet />;
+    case 'link': return <LinkSheet />;
     case 'account': return <AccountSheet />;
     case 'members': return <MembersSheet club={s.club} tid={s.tid} />;
   }
   if (!v) return null;
   switch (s.type) {
     case 'share': return <ShareSheet v={v} />;
-    case 'pin': return <PinSheet v={v} />;
     case 'rank': return <RankSheet v={v} admin={admin} />;
     case 'round': return <RoundSheet v={v} />;
     case 'player': return <PlayerSheet v={v} id={s.id} />;

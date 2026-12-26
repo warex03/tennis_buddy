@@ -10,8 +10,9 @@ import { auth } from '@/data/auth';
 import { db } from '@/data/db';
 import { deviceHash } from '@/data/device';
 import { explain } from '@/data/errors';
-import { dispatch, type Refusal } from '@/data/outbox';
-import { perform } from '@/data/remote';
+import { dispatch, flushed, type Refusal } from '@/data/outbox';
+import { perform, stillScoring } from '@/data/remote';
+import { refreshTournament } from '@/data/snapshot';
 import { putMatch } from '@/data/store';
 import { loadTournament, toMatch, type TournamentView } from '@/data/view';
 
@@ -81,7 +82,20 @@ export function switchSides(): void { const s = session.get(); if (s) { keep({ .
 /** Back to the list. A finished match is closed, so it can't be changed from here any more. */
 export function leave(): void {
   commitNow(); const s = session.get(); if (!s) return; forget();
-  if (scoreOf(s).over) save(dispatch({ type: 'close_match', tid: s.tid, mid: s.id }));
+  if (scoreOf(s).over) save(dispatch({ type: 'close_match', tid: s.tid, mid: s.id })); else void putDown(s).catch(() => undefined);
+}
+
+/**
+ * The server lets someone else carry on with a match 45 seconds after the device that holds it was last heard of, so the
+ * scoring screen calls this every 15. Saved points count too: while some are on their way there is nothing to add.
+ */
+export async function checkIn(tid: string, mid: string): Promise<void> {
+  if (document.hidden || await db.outbox.where('lane').equals(tid).count()) return;
+  if (!await stillScoring(mid, true)) await refreshTournament(tid); // someone has it now, and the live update didn't reach us
+}
+/** Left in the middle of a match: the next person can carry on at once. */
+async function putDown(s: Session): Promise<void> {
+  if (await flushed(s.tid) && session.get()?.id !== s.id) await stillScoring(s.id, false);
 }
 /** The match went to someone else: stop at once, without sending anything more. */
 export function kicked(text: string): void { forget(); picking.set(null); closeSheet(); toast(text) }
@@ -99,10 +113,11 @@ export function onRefusal(r: Refusal): void {
   if ((s && r.refs.includes(s.id)) || (p && r.refs.includes(p.id))) kicked(r.text); else toast(r.text);
 }
 
-// ---------- Admin: take over, reopen ----------
+// ---------- Carrying on from another device, reopening ----------
 
 /**
- * Takes a match from another device. This one does wait for the answer: the other phone may be a few points ahead
+ * Takes a match from another device. The server only allows that once the device has gone quiet, unless an admin asks.
+ * This one does wait for the answer: the other phone may be a few points ahead
  * of what we have seen, and opening with the old score would wipe those points.
  */
 export async function takeOver(v: TournamentView, m: Match): Promise<void> {

@@ -1,11 +1,13 @@
 'use client';
 import { Trophy } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { RowCells } from '@/components/app/bits';
+import { RowCells, Toast } from '@/components/app/bits';
 import { Button } from '@/components/ui/button';
 import { SheetDialog } from '@/components/ui/dialog';
+import { explain } from '@/data/errors';
 import type { PublicView } from '@/lib/public';
-import { focusRowOnName, groupByRound } from '@/lib/rows';
+import { focusRowOnName, groupByRound, rowTitle, type RowView } from '@/lib/rows';
+import { toast } from '@/lib/ui';
 
 const EVERY = 5000;
 const signed = (n: number) => n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0';
@@ -14,6 +16,7 @@ export function Scoreboard({ slug, initial }: { slug: string; initial: PublicVie
   const [view, setView] = useState(initial), [state, setState] = useState<'ok' | 'down' | 'closed'>(initial ? 'ok' : 'down');
   const [showWins, setShowWins] = useState(false);
   const [playerFilter, setPlayerFilter] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
 
   useEffect(() => {
     let off = false, timer: ReturnType<typeof setTimeout> | undefined, busy = false;
@@ -28,6 +31,23 @@ export function Scoreboard({ slug, initial }: { slug: string; initial: PublicVie
     timer = setTimeout(load, EVERY); document.addEventListener('visibilitychange', load);
     return () => { off = true; clearTimeout(timer); document.removeEventListener('visibilitychange', load) };
   }, [slug]);
+
+  /** From here on it's the app: it keeps the score on the phone, also when the connection drops. */
+  const score = async (r: RowView) => {
+    if (opening) return;
+    if (r.waiting) { toast('One of these players is still in another match.'); return }
+    if (r.taken) { toast('Someone is scoring this match right now. You can carry on if they stop.'); return }
+    setOpening(r.id);
+    try {
+      // Loaded on the first tap, so people who only watch never download it
+      const { openShared } = await import('@/data/account');
+      const tid = await openShared(slug);
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a real page load: the app keeps its own history
+      location.assign(`/tournaments#/t/${tid}/m/${r.id}`);
+    } catch (e) { toast(explain(e)) }
+    setOpening(null);
+  };
+  const open = (r: RowView) => !!view && !view.finished && !r.bye && r.status !== 'done';
 
   if (state === 'closed') return <main className="wrap"><h1 className="mt-3 text-2xl">No scores here</h1><p className="hint mt-2">The organizer has turned the public link off.</p></main>;
   const canShowWins = !!(view && view.rows.some(r => r.status === 'done') && view.standings?.length > 0);
@@ -52,6 +72,7 @@ export function Scoreboard({ slug, initial }: { slug: string; initial: PublicVie
           {!view.finished && state === 'ok' ? ' · Live, updates every 5s' : ''}
         </p>
       )}
+      {view?.rows.some(open) && <p className="mb-2.5 font-semibold">Tap a match to score it. No account needed.</p>}
       {state === 'down' && <p className="hint mb-2.5" role="status">{view ? 'No connection. These scores may be a little old.' : 'Can’t load the scores right now. Still trying…'}</p>}
       {filterPlayers.length > 0 && (
         <div
@@ -97,7 +118,8 @@ export function Scoreboard({ slug, initial }: { slug: string; initial: PublicVie
             <section className="list">
               {g.rows.map(r => (
                 <div key={r.id} className={`m${r.waiting ? ' wait' : ''}`}>
-                  <RowCells row={r} />
+                  {open(r) && <button type="button" className="hit" aria-label={`Score ${rowTitle(r)}, ${r.label}`} onClick={() => void score(r)} />}
+                  <RowCells row={opening === r.id ? { ...r, label: 'Opening…' } : r} />
                 </div>
               ))}
             </section>
@@ -132,6 +154,7 @@ export function Scoreboard({ slug, initial }: { slug: string; initial: PublicVie
           </table>
         </SheetDialog>
       )}
+      <Toast top={showWins} />
     </main>
   );
 }
